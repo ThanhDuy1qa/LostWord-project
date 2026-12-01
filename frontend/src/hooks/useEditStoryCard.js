@@ -1,8 +1,15 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import scrapedCards from '../data/scraped_cards.json';
 import { sanitizePathString } from '../utils/pathSanitizer';
+import { API_BASE_URL } from '../config/api';
+import { filterEffectsByContext } from '../utils/effectFilter';
+
+const EMPTY_EFFECT = { 
+  effect_code: '', direction: 'UP', value: 1, target: 'SELF', 
+  duration: 1, role_lock: 'ALL', ui_group: '', tag: '', character_lock: '', luck_group: 0 
+};
 
 export const useEditStoryCard = () => {
   const { id } = useParams();
@@ -18,33 +25,114 @@ export const useEditStoryCard = () => {
   const [saveAction, setSaveAction] = useState('stay'); 
 
   const [effectDict, setEffectDict] = useState([]); 
-
-  // --- STATE CHO GỢI Ý TÊN ---
   const [suggestions, setSuggestions] = useState([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
 
-  // --- STATE CHO EFFECTS ---
   const [baseEffects, setBaseEffects] = useState([]); 
   const [luckGroups, setLuckGroups] = useState([]);   
 
-  // --- STATE CHO STATS ---
   const [isRandomStat, setIsRandomStat] = useState(false);
   const [randomRange, setRandomRange] = useState({ min: 0, max: 0 });
   const [stat1, setStat1] = useState({ type: 'hp', value: 0 });
   const [stat2, setStat2] = useState({ type: 'yang_atk', value: 0 });
 
+  // Phase 1: Lấy Từ điển hiệu ứng & Danh sách Thẻ dùng chung
   useEffect(() => {
-    axios.get('http://localhost:5000/api/storycards/dictionary/effects')
-      .then(res => setEffectDict(res.data))
-      .catch(err => console.error(err));
+    const controller = new AbortController();
+
+    const fetchInitData = async () => {
+      try {
+        const [dictRes, cardsRes] = await Promise.all([
+          axios.get(`${API_BASE_URL}/storycards/dictionary/effects`, { signal: controller.signal }),
+          axios.get(`${API_BASE_URL}/storycards`, { signal: controller.signal })
+        ]);
+        setEffectDict(filterEffectsByContext(dictRes.data || [], 'STORYCARD'));
+        setAllCardsList(cardsRes.data || []);
+      } catch (err) {
+        if (!axios.isCancel(err)) console.error(err);
+      }
+    };
+
+    fetchInitData();
+    return () => controller.abort();
   }, []);
 
-  const emptyEffect = { 
-    effect_code: '', direction: 'UP', value: 1, target: 'SELF', 
-    duration: 1, role_lock: 'ALL', ui_group: '', tag: '', character_lock: '', luck_group: 0 
-  };
+  // 🌟 Phase 2: Sửa lỗi Crash - Gọi đủ 2 API lấy Effects và Stats theo `id`
+  useEffect(() => {
+    if (!id) return;
+    const controller = new AbortController();
 
-  const applyCardData = (matched) => {
+    const fetchCardDetail = async () => {
+      try {
+        setLoading(true);
+        const [effectsRes, statsRes] = await Promise.all([
+          axios.get(`${API_BASE_URL}/storycards/${id}/effects`, { signal: controller.signal }),
+          axios.get(`${API_BASE_URL}/storycards/${id}/stats`, { signal: controller.signal })
+        ]);
+
+        const index = allCardsList.findIndex(c => String(c.storycard_id) === String(id));
+        setCurrentIndex(index);
+
+        if (index !== -1) {
+          const cardToEdit = allCardsList[index];
+          setFormData({ name: cardToEdit.name, rarity: cardToEdit.rarity, type: cardToEdit.type, image_url: cardToEdit.image_url });
+          setOriginalImageUrl(cardToEdit.image_url);
+        }
+
+        // Xử lý Effects
+        if (effectsRes.data && effectsRes.data.length > 0) {
+          let bases = effectsRes.data.filter(e => e.luck_group === 0 || !e.luck_group);
+          const lucks = effectsRes.data.filter(e => e.luck_group > 0);
+          while (bases.length < 3) bases.push({ ...EMPTY_EFFECT });
+          setBaseEffects(bases);
+
+          const grouped = [];
+          lucks.forEach(eff => {
+            const groupIndex = eff.luck_group - 1; 
+            if (!grouped[groupIndex]) grouped[groupIndex] = [];
+            grouped[groupIndex].push(eff);
+          });
+          setLuckGroups(grouped.filter(Boolean));
+        } else {
+          setBaseEffects([{ ...EMPTY_EFFECT }, { ...EMPTY_EFFECT }, { ...EMPTY_EFFECT }]);
+          setLuckGroups([]);
+        }
+
+        // Xử lý Stats an toàn
+        if (statsRes.data && statsRes.data.data) {
+          const isRand = statsRes.data.is_random;
+          const dbData = statsRes.data.data;
+          setIsRandomStat(isRand);
+          
+          if (isRand) {
+            setStat1({ type: dbData.stat1_type || 'hp', value: dbData.stat1_min || 0, max_value: dbData.stat1_max || 0 });
+            setStat2({ type: dbData.stat2_type || 'yang_atk', value: dbData.stat2_min || 0, max_value: dbData.stat2_max || 0 });
+          } else {
+            const activeStats = [];
+            ['hp', 'yin_atk', 'yang_atk', 'yin_def', 'yang_def', 'agility'].forEach(key => {
+              if (dbData[key] > 0 || dbData[key] < 0) activeStats.push({ type: key, value: dbData[key], max_value: 0 });
+            });
+            setStat1(activeStats[0] || { type: 'hp', value: 0, max_value: 0 });
+            setStat2(activeStats[1] || { type: 'yang_atk', value: 0, max_value: 0 });
+          }
+        } else {
+          setIsRandomStat(false); 
+          setStat1({ type: 'hp', value: 0, max_value: 0 }); 
+          setStat2({ type: 'yang_atk', value: 0, max_value: 0 });
+        }
+
+      } catch (error) {
+        if (!axios.isCancel(error)) setMessage('❌ Lỗi kết nối khi tải thẻ.');
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchCardDetail();
+    return () => controller.abort();
+  }, [id, allCardsList]);
+
+  const applyCardData = useCallback((matched) => {
     if (!matched) return false;
 
     setFormData(prev => ({ 
@@ -58,26 +146,20 @@ export const useEditStoryCard = () => {
 
     if (matched.effects && matched.effects.length > 0) {
       let bases = matched.effects.map(eff => ({
-        effect_code: eff.effect_code || '',
-        direction: eff.direction || 'UP',
+        ...EMPTY_EFFECT,
+        ...eff,
         value: eff.value !== undefined ? eff.value : 1,
-        target: eff.target || 'SELF',
         duration: eff.duration !== undefined ? eff.duration : 1,
-        role_lock: eff.role_lock || 'ALL',
-        ui_group: eff.ui_group || '',
-        tag: eff.tag || '',
-        character_lock: eff.character_lock || '',
         luck_group: 0
       }));
 
-      while (bases.length < 3) bases.push({ ...emptyEffect });
+      while (bases.length < 3) bases.push({ ...EMPTY_EFFECT });
       setBaseEffects(bases);
     }
     return true;
-  };
+  }, []);
 
-  const handleNameChange = (e) => {
-    const value = e.target.value;
+  const handleNameChange = useCallback((value) => {
     const safeFileName = sanitizePathString(value.trim().replace(/\s+/g, '_'));
 
     setFormData(prev => ({ 
@@ -87,23 +169,21 @@ export const useEditStoryCard = () => {
     }));
 
     if (value.trim().length > 0) {
-      const matches = scrapedCards.filter(c =>
-        c.name.toLowerCase().includes(value.trim().toLowerCase())
-      );
+      const term = value.trim().toLowerCase();
+      const matches = scrapedCards.filter(c => c.name.toLowerCase().includes(term));
       setSuggestions(matches.slice(0, 8));
       setShowSuggestions(true);
 
-      const exactMatch = scrapedCards.find(c => c.name.trim().toLowerCase() === value.trim().toLowerCase());
+      const exactMatch = scrapedCards.find(c => c.name.trim().toLowerCase() === term);
       if (exactMatch) applyCardData(exactMatch);
     } else {
       setSuggestions([]);
       setShowSuggestions(false);
     }
-  };
+  }, [applyCardData]);
 
-  const selectSuggestion = (card) => {
-   const safeFileName = sanitizePathString(card.name.trim().replace(/\s+/g, '_'));
-
+  const selectSuggestion = useCallback((card) => {
+    const safeFileName = sanitizePathString(card.name.trim().replace(/\s+/g, '_'));
     setFormData(prev => ({
       ...prev,
       name: card.name,
@@ -113,80 +193,19 @@ export const useEditStoryCard = () => {
     }));
     setShowSuggestions(false);
     applyCardData(card); 
-  };
+  }, [applyCardData]);
 
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        setLoading(true);
-        const [cardsRes, effectsRes, statsRes] = await Promise.all([
-          axios.get('http://localhost:5000/api/storycards'),
-          axios.get(`http://localhost:5000/api/storycards/${id}/effects`),
-          axios.get(`http://localhost:5000/api/storycards/${id}/stats`)
-        ]);
-
-        const allCards = cardsRes.data;
-        setAllCardsList(allCards);
-        const index = allCards.findIndex(c => String(c.storycard_id) === String(id));
-        setCurrentIndex(index);
-
-        if (index !== -1) {
-          const cardToEdit = allCards[index];
-          setFormData({ name: cardToEdit.name, rarity: cardToEdit.rarity, type: cardToEdit.type, image_url: cardToEdit.image_url });
-          setOriginalImageUrl(cardToEdit.image_url);
-
-          if (effectsRes.data.length > 0) {
-            let bases = effectsRes.data.filter(e => e.luck_group === 0 || !e.luck_group);
-            const lucks = effectsRes.data.filter(e => e.luck_group > 0);
-            while (bases.length < 3) bases.push({ ...emptyEffect });
-            setBaseEffects(bases);
-
-            const grouped = [];
-            lucks.forEach(eff => {
-              const groupIndex = eff.luck_group - 1; 
-              if(!grouped[groupIndex]) grouped[groupIndex] = [];
-              grouped[groupIndex].push(eff);
-            });
-            setLuckGroups(grouped.filter(Boolean));
-          }
-
-          if (statsRes.data && statsRes.data.data) {
-            const isRand = statsRes.data.is_random;
-            const dbData = statsRes.data.data;
-            setIsRandomStat(isRand);
-            
-            if (isRand) {
-              setStat1({ type: dbData.stat1_type || 'hp', value: dbData.stat1_min || 0, max_value: dbData.stat1_max || 0 });
-              setStat2({ type: dbData.stat2_type || 'yang_atk', value: dbData.stat2_min || 0, max_value: dbData.stat2_max || 0 });
-            } else {
-              const activeStats = [];
-              ['hp', 'yin_atk', 'yang_atk', 'yin_def', 'yang_def', 'agility'].forEach(key => {
-                if (dbData[key] > 0 || dbData[key] < 0) activeStats.push({ type: key, value: dbData[key], max_value: 0 });
-              });
-              if (activeStats[0]) setStat1(activeStats[0]); else setStat1({ type: 'hp', value: 0, max_value: 0 });
-              if (activeStats[1]) setStat2(activeStats[1]); else setStat2({ type: 'yang_atk', value: 0, max_value: 0 });
-            }
-          } else {
-            setIsRandomStat(false); setStat1({ type: 'hp', value: 0, max_value: 0 }); setStat2({ type: 'yang_atk', value: 0, max_value: 0 });
-          }
-
-        } else setMessage('❌ Không tìm thấy thẻ.');
-      } catch (error) { setMessage('❌ Lỗi kết nối.'); } finally { setLoading(false); }
-    };
-    fetchData();
-  }, [id]);
-
-  const handleNavigate = (direction) => {
+  const handleNavigate = useCallback((direction) => {
     setMessage('');
     if (currentIndex === -1) return; 
     if (direction === 'prev' && currentIndex > 0) navigate(`/edit-storycard/${allCardsList[currentIndex - 1].storycard_id}`);
     else if (direction === 'next' && currentIndex < allCardsList.length - 1) navigate(`/edit-storycard/${allCardsList[currentIndex + 1].storycard_id}`);
-  };
+  }, [currentIndex, allCardsList, navigate]);
 
-  const handleChange = (e) => {
+  const handleChange = useCallback((e) => {
     const { name, value } = e.target;
     if (name === 'name') {
-      handleNameChange(e);
+      handleNameChange(value);
     } else if (name === 'image_url') {
       const rawFileName = value.split('/').pop().replace(/\.webp$/i, '');
       const safeFileName = sanitizePathString(rawFileName.trim().replace(/\s+/g, '_'));
@@ -194,70 +213,66 @@ export const useEditStoryCard = () => {
     } else {
       setFormData(prev => ({ ...prev, [name]: value }));
     }
-  };
+  }, [handleNameChange]);
 
-  const addBaseEffect = () => {
-    setBaseEffects([...baseEffects, { ...emptyEffect }]);
-  };
+  const addBaseEffect = useCallback(() => setBaseEffects(prev => [...prev, { ...EMPTY_EFFECT }]), []);
+  const removeBaseEffect = useCallback((index) => setBaseEffects(prev => prev.filter((_, i) => i !== index)), []);
 
-  const removeBaseEffect = (index) => {
-    setBaseEffects(baseEffects.filter((_, i) => i !== index));
-  };
+  const handleBaseChange = useCallback((index, field, value) => {
+    setBaseEffects(prev => prev.map((eff, i) => {
+      if (i !== index) return eff;
+      const updated = { ...eff };
 
-  const handleBaseChange = (index, field, value) => {
-    const newEffects = [...baseEffects];
-    if (field === 'ui_group') { 
-      newEffects[index].ui_group = value; 
-      newEffects[index].effect_code = ''; 
-    } else if (field === 'effect_code') {
-      newEffects[index].effect_code = value;
-      const dictItem = effectDict.find(d => d.effect_code === value);
-      if (dictItem) {
-        newEffects[index].ui_group = dictItem.effect_group;
-        if (dictItem.effect_group === 'Bullet Modifier' || dictItem.effect_group === 'Elemental Modifier') {
-          newEffects[index].value = 50; newEffects[index].duration = 1;
+      if (field === 'ui_group') { 
+        updated.ui_group = value; 
+        updated.effect_code = ''; 
+      } else if (field === 'effect_code') {
+        updated.effect_code = value;
+        const dictItem = effectDict.find(d => d.effect_code === value);
+        if (dictItem) {
+          updated.ui_group = dictItem.effect_group;
+          if (dictItem.effect_group === 'Bullet Modifier' || dictItem.effect_group === 'Elemental Modifier') {
+            updated.value = 50; updated.duration = 1;
+          }
         }
+      } else {
+        updated[field] = value;
       }
-    } else {
-      newEffects[index][field] = value;
-    }
-    setBaseEffects(newEffects);
-  };
+      return updated;
+    }));
+  }, [effectDict]);
 
-  const addLuckGroup = () => {
-    const newGroup = [
-      { ...emptyEffect },
-      { ...emptyEffect }
-    ];
-    setLuckGroups([...luckGroups, newGroup]);
-  };
+  const addLuckGroup = useCallback(() => setLuckGroups(prev => [...prev, [{ ...EMPTY_EFFECT }, { ...EMPTY_EFFECT }]]), []);
+  const removeLuckGroup = useCallback((groupIndex) => setLuckGroups(prev => prev.filter((_, i) => i !== groupIndex)), []);
 
-  const removeLuckGroup = (groupIndex) => {
-    setLuckGroups(luckGroups.filter((_, i) => i !== groupIndex));
-  };
+  const handleLuckChange = useCallback((groupIndex, effectIndex, field, value) => {
+    setLuckGroups(prev => prev.map((group, gIdx) => {
+      if (gIdx !== groupIndex) return group;
+      return group.map((eff, eIdx) => {
+        if (eIdx !== effectIndex) return eff;
+        const updated = { ...eff };
 
-  const handleLuckChange = (groupIndex, effectIndex, field, value) => {
-    const newGroups = [...luckGroups];
-    const effect = newGroups[groupIndex][effectIndex];
-    if (field === 'ui_group') { 
-      effect.ui_group = value; 
-      effect.effect_code = ''; 
-    } else if (field === 'effect_code') {
-      effect.effect_code = value;
-      const dictItem = effectDict.find(d => d.effect_code === value);
-      if (dictItem) {
-        effect.ui_group = dictItem.effect_group;
-        if (dictItem.effect_group === 'Bullet Modifier' || dictItem.effect_group === 'Elemental Modifier') {
-          effect.value = 50; effect.duration = 1;
+        if (field === 'ui_group') { 
+          updated.ui_group = value; 
+          updated.effect_code = ''; 
+        } else if (field === 'effect_code') {
+          updated.effect_code = value;
+          const dictItem = effectDict.find(d => d.effect_code === value);
+          if (dictItem) {
+            updated.ui_group = dictItem.effect_group;
+            if (dictItem.effect_group === 'Bullet Modifier' || dictItem.effect_group === 'Elemental Modifier') {
+              updated.value = 50; updated.duration = 1;
+            }
+          }
+        } else {
+          updated[field] = value;
         }
-      }
-    } else {
-      effect[field] = value;
-    }
-    setLuckGroups(newGroups);
-  };
+        return updated;
+      });
+    }));
+  }, [effectDict]);
 
-  const handleSubmit = async (e) => {
+  const handleSubmit = useCallback(async (e) => {
     e.preventDefault();
     try {
       const statsPayload = { is_random: isRandomStat };
@@ -276,26 +291,29 @@ export const useEditStoryCard = () => {
       ].filter(eff => eff.effect_code !== '');
 
       const payload = { ...formData, effects: allEffectsPayload, stats: statsPayload };
-      await axios.put(`http://localhost:5000/api/storycards/${id}`, payload);
+      await axios.put(`${API_BASE_URL}/storycards/${id}`, payload);
       
       setOriginalImageUrl(formData.image_url); 
       if (saveAction === 'next') {
         setMessage('✅ Lưu thành công! Đang qua thẻ kế tiếp...');
-        setTimeout(() => {
+        const timer = setTimeout(() => {
           if (currentIndex !== -1 && currentIndex < allCardsList.length - 1) navigate(`/edit-storycard/${allCardsList[currentIndex + 1].storycard_id}`);
           else navigate('/manage-storycards');
         }, 1000);
+        return () => clearTimeout(timer);
       } else if (saveAction === 'list') {
         setMessage('✅ Lưu thành công! Đang về trang quản lý...');
-        setTimeout(() => navigate('/manage-storycards'), 1000);
+        const timer = setTimeout(() => navigate('/manage-storycards'), 1000);
+        return () => clearTimeout(timer);
       } else { 
         setMessage('✅ Lưu thành công!'); 
-        setTimeout(() => setMessage(''), 3000); 
+        const timer = setTimeout(() => setMessage(''), 3000); 
+        return () => clearTimeout(timer);
       }
     } catch (error) { 
       setMessage('❌ Có lỗi xảy ra khi lưu.'); 
     }
-  };
+  }, [id, formData, isRandomStat, stat1, stat2, baseEffects, luckGroups, saveAction, currentIndex, allCardsList, navigate]);
 
   return {
     formData, message, loading, currentIndex, allCardsList, originalImageUrl, saveAction, setSaveAction, 

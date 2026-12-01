@@ -42,7 +42,7 @@ const FriendList = () => {
 
       {/* Grid render 100% dữ liệu. Nhờ CSS content-visibility ở FriendCard,
           trình duyệt sẽ tự động tối ưu hóa tài nguyên như một danh sách ảo. */}
-      <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-7 xl:grid-cols-5 gap-3 sm:gap-4 px-2 sm:px-4">
+      <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10 2xl:grid-cols-12 gap-2.5 sm:gap-3 px-2 sm:px-4">
         {filteredFriends.map((friend) => (
           <FriendCard key={friend.friend_id} friend={friend} />
         ))}

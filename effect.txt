@@ -1,0 +1,94 @@
+# effect_code	effect_name	effect_group	icon_up_url	icon_down_url
+ACC	Accuracy	Status Buff	/image/effect/AccuracyUp	/image/effect/AccuracyDown
+ACC_II	Accuracy II	Status Buff	/image/effect/AccuracyUp	/image/effect/AccuracyDown
+AGI	Agility	Status Buff	/image/effect/AgilityUp	/image/effect/AgilityDown
+AGI_II	Agility II	Status Buff	/image/effect/AgilityUp	/image/effect/AgilityDown
+ANOMALY_BLIND	Blind Barrier	Barrier Anomaly	/image/barrier/Blind	
+ANOMALY_BURN	Burn Barrier	Barrier Anomaly	/image/barrier/Burn	
+ANOMALY_FREEZE	Freeze Barrier	Barrier Anomaly	/image/barrier/Freeze	
+ANOMALY_PARALYZE	Paralyze Barrier	Barrier Anomaly	/image/barrier/Paralyze	
+ANOMALY_POISON	Poison Barrier	Barrier Anomaly	/image/barrier/Poison	
+ANTIPHASE	Antiphase	Combat Modifier	/image/effect/AntiphaseYangAtkToAgility	
+BARRIER_ADD	Barrier Add	General Status	/image/effect/BarrierRestore	
+BARRIER_BOOST_ATK	Each layer boosts ATK (Yang & Yin ATK)	Barrier Anomaly		
+BARRIER_BOOST_DEF	Each layer boosts DEF (Yang & Yin DEF)	Barrier Anomaly		
+BARRIER_BOOST_SUPPORT	Each layer boosts Support (Agility, Accuracy, Evasion)	Barrier Anomaly		
+BARRIER_CONVERT_HP	Converts barrier anomaly into HP	Barrier Anomaly		
+BARRIER_CONVERT_P	Converts barrier anomaly into Spirit Power	Barrier Anomaly		
+BARRIER_RECOVERY	Barrier Recovery	General Status	/image/effect/BarrierRestore	
+BARRIER_REFLECT	Reflects barrier anomaly	Barrier Anomaly		
+BARRIER_STATUS_HEAL	Barrier Status Heal	General Status	/image/effect/BarrierStatusHeal	
+BARRIER_STORED_POWER	Barrier Stored Power	Combat Modifier	/image/effect/BARRIER_STORED_POWER	
+BARRIER_VOID	Void (Immune to barrier anomaly)	Barrier Anomaly		
+BODY	Body	Bullet Modifier	/image/bullet/BodyBulletUp	/image/protection/BulletProtection
+BUDDIES	Buddies	Battle	/image/effect/Buddies	
+CHARGE	Charge	Turn Order	/image/effect/Charge	
+CRIT_ACC	Crit ACC	Status Buff	/image/effect/CritAccUp	
+CRIT_ACC_II	Crit ACC II	Status Buff	/image/effect/CritAccUp	
+CRIT_ATK	Crit ATK	Status Buff	/image/effect/CritAtkUp	/image/effect/CritAtkDown
+CRIT_ATK_II	Crit ATK II	Status Buff	/image/effect/CritAtkUp	/image/effect/CritAtkDown
+CRIT_DEF	Crit DEF	Status Buff	/image/effect/CritDefUp	/image/effect/CritDefDown
+CRIT_DEF_II	Crit DEF II	Status Buff	/image/effect/CritDefUp	/image/effect/CritDefDown
+CRIT_EVA	Crit Evasion	Status Buff	/image/effect/CritEvaUp	/image/effect/CritEvaDown
+CRIT_EVA_II	Crit Evasion II	Status Buff	/image/effect/CritEvaUp	/image/effect/CritEvaDown
+DMG_EFFECTIVE	DMG to Effective	Combat Modifier	/image/effect/DmgEffective	
+DMG_FROM_FAVOURABLE	DMG from favourable elements	Elemental DMG Modifier		
+DMG_FROM_UNFAVOURABLE	DMG from unfavourable elements	Elemental DMG Modifier		
+DMG_REDUCTION	DMG Reduction	Combat Modifier		
+DMG_RES	Damage to Resistence	Combat Modifier	/image/effect/DmgResist	
+DMG_TO_EFFECTIVE	DMG to effective elements	Elemental DMG Modifier		
+DMG_TO_RESISTED	DMG to resisted elements	Elemental DMG Modifier		
+DMG_UP	DMG Boost	Combat Modifier	/image/effect/DmgUp	
+EARTH	Earth	Elemental Modifier	/image/element/EarthUp	/image/protection/EarthProtection
+ENERGY	Energy	Bullet Modifier	/image/bullet/EnergyBulletUp	/image/protection/BulletProtection
+EVA	Evasion	Status Buff	/image/effect/EvasionUp	/image/effect/EvasionDown
+EVA_II	Evasion II	Status Buff	/image/effect/EvasionUp	/image/effect/EvasionDown
+FIELD_EFFECT	Field Effect	Field Effect	/image/effect/FieldUp	
+FIRE	Fire	Elemental Modifier	/image/element/FireUp	/image/protection/FireProtection
+FOCUS	Focus	Status Buff	/image/effect/FocusUp	/image/effect/FocusDown
+FRIENDSHIP_UP	Friendship Gain Up (%)	Stage / Misc		
+HEAVY	Heavy	Bullet Modifier	/image/bullet/HeavyBulletUp	/image/protection/BulletProtection
+HP_RECOVERY	HP Recovery	General Status	/image/effect/Heal	
+HP_STORED_POWER	HP Stored Power	Combat Modifier	/image/effect/HP_STORED_POWER	
+LASER	Laser	Bullet Modifier	/image/bullet/LaserBulletUp	/image/protection/BulletProtection
+LIGHT	Light	Bullet Modifier	/image/bullet/LightBulletUp	/image/protection/BulletProtection
+LIQUID	Liquid	Bullet Modifier	/image/bullet/LiquidBulletUp	/image/protection/BulletProtection
+METAL	Metal	Elemental Modifier	/image/element/MetalUp	/image/protection/MetalProtection
+MISSILE	Missile	Bullet Modifier	/image/bullet/MissileBulletUp	/image/protection/BulletProtection
+MOON	Moon	Elemental Modifier	/image/element/MoonUp	/image/protection/MoonProtection
+NO	No Element	Elemental Modifier	/image/element/NoUp	
+NORMAL	Normal	Bullet Modifier	/image/bullet/NormalBulletUp	/image/protection/BulletProtection
+OFUDA	Ofuda	Bullet Modifier	/image/bullet/OfudaBulletUp	/image/protection/BulletProtection
+P_STORED_POWER	P Stored Power	Combat Modifier	/image/effect/P_STORED_POWER	
+QUICK	Quick	Turn Order	/image/effect/Quick	
+RESONANCE	Resonance	Battle	/image/effect/Resonance	
+SHARP	Sharp	Bullet Modifier	/image/bullet/SharpBulletUp	/image/protection/BulletProtection
+SHOWTIME	Showtime	Battle	/image/effect/Showtime	
+SKILL_CD_REDUCTION	Reduce Skill CDs	Combat Modifier	/image/effect/SkillCooldownDown	/image/effect/SkillCooldownDown
+SLASH	Slash	Bullet Modifier	/image/bullet/SlashBulletUp	/image/protection/BulletProtection
+SPIRIT_POWER_RATE_UP	Spirit Power rate up	General Status	/image/effect/PowerScale	
+SPIRIT_POWER_UP	Spirit power up	General Status	/image/effect/PowerScale	
+STAGE_EXP_UP	Stage EXP Up (%)	Stage / Misc		
+STAR	Star	Elemental Modifier	/image/element/StarUp	/image/protection/StarProtection
+SUN	Sun	Elemental Modifier	/image/element/SunUp	/image/protection/SunProtection
+TAG_RESIST	Damage Resist (Tag)	Tag Modifier	/image/protection/UnitTagProtection	
+TEAMWORK	Teamwork	Battle	/image/effect/Teamwork	
+UNBIND	Unbind / Remove Debuff	General Status	/image/effect/Unbind	
+WATER	Water	Elemental Modifier	/image/element/WaterUp	/image/protection/WaterProtection
+WEAKNESS_EARTH	Earth Weakness	Combat Modifier	/image/effect/EarthWeakness	
+WEAKNESS_FIRE	Fire Weakness	Combat Modifier	/image/effect/FireWeakness	
+WEAKNESS_METAL	Metal Weakness	Combat Modifier	/image/effect/MetalWeakness	
+WEAKNESS_MOON	Moon Weakness	Combat Modifier	/image/effect/MoonWeakness	
+WEAKNESS_STAR	Star Weakness	Combat Modifier	/image/effect/StarWeakness	
+WEAKNESS_SUN	Sun Weakness	Combat Modifier	/image/effect/SunWeakness	
+WEAKNESS_WATER	Water Weakness	Combat Modifier	/image/effect/WaterWeakness	
+WEAKNESS_WOOD	Wood Weakness	Combat Modifier	/image/effect/WoodWeakness	
+WOOD	Wood	Elemental Modifier	/image/element/WoodUp	/image/protection/WoodProtection
+YANG_ATK	Yang ATK	Status Buff	/image/effect/YangAtkUp	/image/effect/YangAtkDown
+YANG_ATK_II	Yang ATK II	Status Buff	/image/effect/YangAtkUp	/image/effect/YangAtkDown
+YANG_DEF	Yang DEF	Status Buff	/image/effect/YangDefUp	/image/effect/YangDefDown
+YANG_DEF_II	Yang DEF II	Status Buff	/image/effect/YangDefUp	/image/effect/YangDefDown
+YIN_ATK_II	Yin ATK II	Status Buff	/image/effect/YinAtkUp	/image/effect/YinAtkDown
+YIN_DEF_II	Yin DEF II	Status Buff	/image/effect/YinDefUp	/image/effect/YinDefDown
+YING_ATK	Yin ATK	Status Buff	/image/effect/YinAtkUp	/image/effect/YinAtkDown
+YING_DEF	Yin DEF	Status Buff	/image/effect/YinDefUp	/image/effect/YinDefDown
