@@ -1,11 +1,12 @@
 import { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
-import scrapedCards from '../data/scraped_cards.json';
 import { filterEffectsByContext } from '../utils/effectFilter';
 import { buildStoryCardImageUrl } from '../utils/imageUtils';
 import { storyCardService } from '../services/storyCardService';
 import { validateStoryCardForm, applyEffectDefaults } from '../utils/storyCardFormUtils';
 
+const localStoryCardModules = import.meta.glob('../data/scraped_cards.json', { eager: true });
+const scrapedCards = localStoryCardModules['../data/scraped_cards.json']?.default || [];
 
 const EMPTY_EFFECT = {
   effect_code: '', direction: 'UP', value: 1, target: 'SELF',
