@@ -26,5 +26,8 @@ frontend/public/image/
 backend/public/image/
 frontend/public/image/storycard
 frontend/public/image/friend
-
-effect.pyeffect.py 
+#6
+*.csv
+*.xslx
+*.xsl
+effect.py
