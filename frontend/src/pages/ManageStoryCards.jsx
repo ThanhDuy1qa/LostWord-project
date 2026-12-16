@@ -1,18 +1,20 @@
 import { memo } from 'react';
 import { Link } from 'react-router-dom';
+import { getStoryCardImageUrl } from '../utils/imageUtils';
 import { useManageStoryCards } from '../hooks/useManageStoryCards';
 
 const FALLBACK_SVG = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='48' viewBox='0 0 64 48'%3E%3Crect width='64' height='48' fill='%231a1a20'/%3E%3Ctext x='50%25' y='50%25' dominant-baseline='middle' text-anchor='middle' fill='%236b7280' font-size='10'%3ENo Img%3C/text%3E%3C/svg%3E";
 
-// 🌟 Component Hàng Story Card bọc React.memo chống re-render thừa
 const StoryCardRow = memo(({ card, onDelete, onOrderChange, onOrderBlur }) => {
+  const imageSrc = card.display_image_url || getStoryCardImageUrl(card.image_url);
+
   return (
     <tr className="hover:bg-[#202028] transition-colors [content-visibility:auto]">
       <td className="p-4 text-center text-gray-400 font-mono">{card.storycard_id}</td>
       <td className="p-4 text-center">
         <div className="w-16 h-12 mx-auto bg-black rounded overflow-hidden border border-gray-600">
           <img 
-            src={card.display_image_url} 
+            src={imageSrc} 
             alt={card.name} 
             loading="lazy"
             decoding="async"
@@ -82,9 +84,7 @@ const ManageStoryCards = () => {
           </div>
         )}
         
-        {/* --- KHU VỰC TÌM KIẾM VÀ SẮP XẾP --- */}
         <div className="mb-6 flex gap-4 bg-[#1a1a20] p-4 rounded-xl border border-gray-700 shadow-lg items-center">
-          
           <input 
             type="text" 
             placeholder="Tìm theo Tên hoặc Loại..." 
@@ -93,7 +93,6 @@ const ManageStoryCards = () => {
             className="flex-grow bg-[#0f0f12] border border-gray-600 rounded p-2.5 focus:border-[#419ec0] outline-none transition-colors text-white" 
           />
           
-          {/* SELECT BOX CHỌN KIỂU SẮP XẾP */}
           <select 
             value={sortOption} 
             onChange={(e) => setSortOption(e.target.value)}
@@ -107,7 +106,6 @@ const ManageStoryCards = () => {
           <Link to="/add-storycard" className="bg-[#c09641] hover:bg-[#a67d30] text-black font-bold py-2.5 px-6 rounded transition-colors whitespace-nowrap">
             + Thêm Thẻ Mới
           </Link>
-
         </div>
 
         <div className="bg-[#1a1a20] rounded-xl border border-gray-700 overflow-hidden shadow-2xl">

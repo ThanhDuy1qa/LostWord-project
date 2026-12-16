@@ -5,11 +5,9 @@ const Footer = () => {
         
         {/* Tiêu đề & Cảnh báo Unofficial */}
         <p className="text-[#c09641] text-lg font-bold font-serif mb-1 uppercase tracking-widest drop-shadow-md">
-          LostWord Chronicle
+          DuyApi's LostWord Library
         </p>
-        <p className="text-gray-400 text-xs mb-4 uppercase tracking-wider font-bold">
-          The Unofficial Database - Đồ án Tốt nghiệp
-        </p>
+
         
         {/* Đoạn Disclaimer Bản Quyền */}
         <div className="text-gray-500 text-[11px] sm:text-xs leading-relaxed max-w-4xl mx-auto space-y-2">

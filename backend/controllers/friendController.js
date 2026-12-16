@@ -8,6 +8,15 @@ const FRIENDS_JSON_DIR = path.join(__dirname, '../../frontend/public/data/friend
 let cachedEffectCodes = null;
 let cachedEffectTime = 0;
 
+let cachedFriendsList = null;
+let cachedFriendsTime = 0;
+const FRIENDS_CACHE_TTL = 60 * 60 * 1000; // Cache danh sách nhân vật 1 giờ (tự xóa khi có thêm/sửa/xóa)
+
+const invalidateFriendsCache = () => {
+  cachedFriendsList = null;
+  cachedFriendsTime = 0;
+};
+
 const getValidEffectCodes = async (connection) => {
   const now = Date.now();
   if (cachedEffectCodes && now - cachedEffectTime < 5 * 60 * 1000) {
@@ -19,12 +28,314 @@ const getValidEffectCodes = async (connection) => {
   return cachedEffectCodes;
 };
 
+let cachedBulletPropDict = null;
+let cachedBulletPropTime = 0;
+
+const getBulletPropertyDict = async (connection) => {
+  const now = Date.now();
+  if (cachedBulletPropDict && now - cachedBulletPropTime < 5 * 60 * 1000) {
+    return cachedBulletPropDict;
+  }
+  const [rows] = await connection.query(
+    'SELECT property_code, property_name, category, template_text, default_value, icon_url, sort_order FROM bullet_property_dict ORDER BY sort_order ASC'
+  );
+  const byCode = new Map();
+  rows.forEach((r) => byCode.set(String(r.property_code).toUpperCase(), r));
+  cachedBulletPropDict = { list: rows, byCode };
+  cachedBulletPropTime = now;
+  return cachedBulletPropDict;
+};
+
+// API lấy danh sách từ điển Bullet Property cho Frontend Editor
+const getBulletPropertiesDict = async (req, res) => {
+  try {
+    const dict = await getBulletPropertyDict(pool);
+    res.status(200).json(dict.list);
+  } catch (error) {
+    console.error('Lỗi lấy từ điển bullet_property_dict:', error);
+    res.status(500).json({ error: 'Không thể lấy từ điển thuộc tính đạn' });
+  }
+};
+
+const normalizeTarget = (raw) => {
+  const upper = String(raw || '').trim().toUpperCase();
+  if (upper === 'SELF') return 'SELF';
+  if (upper === 'ALLIES' || upper === 'PARTY') return 'ALLIES';
+  if (upper === 'ENEMIES' || upper === 'ALL_ENEMIES') return 'ENEMIES';
+  if (upper === 'TARGET' || upper === 'ENEMY') return 'TARGET';
+  return 'TARGET';
+};
+
+const formatTargetDisplay = (t) => {
+  const norm = normalizeTarget(t);
+  if (norm === 'SELF') return 'Self';
+  if (norm === 'ALLIES') return 'Allies';
+  if (norm === 'ENEMIES') return 'Enemies';
+  return 'Target';
+};
+
+// Dựng chuỗi hiển thị từ template_text của bảng bullet_property_dict
+const formatBulletPropertyText = (row) => {
+  const tpl = row.template_text || '';
+  const cat = row.category;
+
+  if (cat === 'TAG') return tpl;
+
+  if (cat === 'SCALE') {
+    const val = row.value !== null && row.value !== undefined ? Number(row.value) : Number(row.default_value || 100);
+    return tpl.replace('{value}', val);
+  }
+
+  if (cat === 'IMPACT') {
+  return tpl.replace('{target}', formatTargetDisplay(row.target));
+}
+
+  if (cat === 'ANOMALY') {
+    const subMap = {
+      POISON: 'Poisons',
+      PARALYZE: 'Paralyzes',
+      BURN: 'Burns',
+      FREEZE: 'Freezes',
+      BLIND: 'Blinds'
+    };
+    const subLabel = subMap[String(row.sub_type || '').toUpperCase()] || row.sub_type || 'Poisons';
+    const val = row.value !== null && row.value !== undefined ? Number(row.value).toFixed(2) : '0.30';
+    const dur = row.duration || 3;
+    return tpl
+      .replace('{target}', formatTargetDisplay(row.target))
+      .replace('{sub_type}', subLabel)
+      .replace('{value}', val)
+      .replace('{duration}', dur);
+  }
+
+  if (cat === 'STATUS_BUFF') {
+    const effName = row.effect_name || row.effect_code || '';
+    const sign = row.direction === 'DOWN' ? '-' : '+';
+    const val = row.value !== null && row.value !== undefined ? Number(row.value).toFixed(1) : '1.0';
+    const dur = row.duration || 1;
+    return tpl
+      .replace('{target}', formatTargetDisplay(row.target))
+      .replace('{effect_name}', effName)
+      .replace(/\{direction\}\s*/, sign)
+      .replace('{value}', val)
+      .replace('{duration}', dur);
+  }
+
+  return tpl;
+};
+
+// Chuẩn hóa dữ liệu property (Object hoặc String text cũ) thành 1 dòng INSERT cho bảng bulletproperty
+const normalizeBulletPropertyRow = (prop, bulletPropByCode, validEffectCodes) => {
+  const safeNum = (v, def = null) => {
+    if (v === null || v === undefined || v === '') return def;
+    const n = Number(v);
+    return Number.isNaN(n) ? def : n;
+  };
+
+  // Trường hợp 1: Frontend gửi lên Object có sẵn property_code
+  if (prop && typeof prop === 'object' && prop.property_code) {
+    const code = String(prop.property_code).trim().toUpperCase();
+    const dictItem = bulletPropByCode.get(code);
+    if (!dictItem) return null;
+
+    if (code === 'IMPACT' || code === 'DELAY') {
+      return {
+        property_code: code,
+        target: normalizeTarget(prop.target),
+        effect_code: null,
+        sub_type: null,
+        direction: null,
+        value: null,
+        duration: 1
+      };
+    }
+
+    if (code === 'BARRIER_ANOMALY') {
+      return {
+        property_code: 'BARRIER_ANOMALY',
+        target: normalizeTarget(prop.target),
+        effect_code: null,
+        sub_type: String(prop.sub_type || 'POISON').toUpperCase(),
+        direction: null,
+        value: safeNum(prop.value, 0.3),
+        duration: safeNum(prop.duration, 3)
+      };
+    }
+
+    if (code === 'STATUS_BUFF') {
+      const effCode = ensureValidEffectCode(prop.effect_code, prop.effect_text || '', validEffectCodes);
+      return {
+        property_code: 'STATUS_BUFF',
+        target: normalizeTarget(prop.target),
+        effect_code: effCode,
+        sub_type: null,
+        direction: prop.direction === 'DOWN' ? 'DOWN' : 'UP',
+        value: safeNum(prop.value, 1),
+        duration: safeNum(prop.duration, 1)
+      };
+    }
+
+    if (dictItem.category === 'SCALE') {
+      return {
+        property_code: code,
+        target: null,
+        effect_code: null,
+        sub_type: null,
+        direction: null,
+        value: safeNum(prop.value, Number(dictItem.default_value ?? 100)),
+        duration: null
+      };
+    }
+
+    // Nhóm TAG cố định
+    return {
+      property_code: code,
+      target: null,
+      effect_code: null,
+      sub_type: null,
+      direction: null,
+      value: null,
+      duration: null
+    };
+  }
+
+  // Trường hợp 2: Frontend gửi Object STATUS_BUFF từ EffectRowItem (có effect_code nhưng chưa có property_code)
+  if (prop && typeof prop === 'object' && prop.effect_code) {
+    const effCode = ensureValidEffectCode(prop.effect_code, prop.effect_text || '', validEffectCodes);
+    return {
+      property_code: 'STATUS_BUFF',
+      target: normalizeTarget(prop.target),
+      effect_code: effCode,
+      sub_type: null,
+      direction: prop.direction === 'DOWN' ? 'DOWN' : 'UP',
+      value: safeNum(prop.value, 1),
+      duration: safeNum(prop.duration, 1)
+    };
+  }
+
+  // Trường hợp 3: Dữ liệu dạng chuỗi text (VD: từ file JSON autofill)
+  const str = String(prop || '').trim();
+  if (!str) return null;
+  const lower = str.toLowerCase();
+
+  const tagMap = [
+    ['[elastic]', 'ELASTIC'],
+    ['[explosive]', 'EXPLOSIVE'],
+    ['[precise]', 'PRECISE'],
+    ['[specular]', 'SPECULAR'],
+    ['[piercing]', 'PIERCING'],
+    ['[sure-hit]', 'SURE_HIT'],
+    ['[incineration]', 'INCINERATION'],
+    ['[discharge]', 'DISCHARGE'],
+    ['[melting]', 'MELTING'],
+    ['[toxic]', 'TOXIC'],
+    ['[flash]', 'FLASH'],
+  ];
+  for (const [prefix, code] of tagMap) {
+    if (lower.startsWith(prefix) && bulletPropByCode.has(code)) {
+      return {
+        property_code: code,
+        target: null,
+        effect_code: null,
+        sub_type: null,
+        direction: null,
+        value: null,
+        duration: null
+      };
+    }
+  }
+
+  const scaleMap = [
+    ['[slice]', 'SLICE', 100],
+    ['[hard]', 'HARD', 100],
+    ['[rebound]', 'REBOUND', 50],
+    ['[absorb]', 'ABSORB', 10],
+  ];
+  for (const [prefix, code, defVal] of scaleMap) {
+    if (lower.startsWith(prefix) && bulletPropByCode.has(code)) {
+      const m = str.match(/\d+(?:\.\d+)?/);
+      return {
+        property_code: code,
+        target: null,
+        effect_code: null,
+        sub_type: null,
+        direction: null,
+        value: m ? Number(m[0]) : defVal,
+        duration: null
+      };
+    }
+  }
+
+  // Map Impact / Delay (luôn là 1 turn)
+  if (/\b(impact|delay)\b/i.test(lower) && /^\[\s*(target|self|allies|enemies)\s*\]/i.test(str)) {
+    const tMatch = str.match(/^\[\s*(target|self|allies|enemies)\s*\]/i);
+    const propCode = /\bdelay\b/i.test(lower) ? 'DELAY' : 'IMPACT';
+    if (bulletPropByCode.has(propCode)) {
+      return {
+        property_code: propCode,
+        target: normalizeTarget(tMatch ? tMatch[1] : 'TARGET'),
+        effect_code: null,
+        sub_type: null,
+        direction: null,
+        value: null,
+        duration: 1
+      };
+    }
+  }
+
+  // Map Barrier Anomaly
+  const anomMatch = str.match(
+    /^\[\s*(target|self|allies|enemies)\s*\]\s*(poisons?|paralyzes?|burns?|freezes?|blinds?)\s*([\d.]+)\s*barrier\(?s\)?\s*\(\s*(\d+)\s*turns?\s*\)/i
+  );
+  if (anomMatch) {
+    const rawSub = anomMatch[2].toUpperCase();
+    const subType = rawSub.startsWith('POISON')
+      ? 'POISON'
+      : rawSub.startsWith('PARALYZE')
+      ? 'PARALYZE'
+      : rawSub.startsWith('BURN')
+      ? 'BURN'
+      : rawSub.startsWith('FREEZE')
+      ? 'FREEZE'
+      : 'BLIND';
+
+    return {
+      property_code: 'BARRIER_ANOMALY',
+      target: normalizeTarget(anomMatch[1]),
+      effect_code: null,
+      sub_type: subType,
+      direction: null,
+      value: Number(anomMatch[3]),
+      duration: Number(anomMatch[4])
+    };
+  }
+
+  // Map Status Buff inline: "[Self] Evasion +1.0 (2 turns)"
+  const buffMatch = str.match(
+    /^\[\s*(target|self|allies|enemies|party)\s*\]\s*(.+?)\s*([+-])\s*([\d.]+)\s*\(\s*(\d+)\s*turns?\s*\)/i
+  );
+  if (buffMatch) {
+    const effCode = ensureValidEffectCode('', buffMatch[2], validEffectCodes);
+    return {
+      property_code: 'STATUS_BUFF',
+      target: normalizeTarget(buffMatch[1]),
+      effect_code: effCode,
+      sub_type: null,
+      direction: buffMatch[3] === '-' ? 'DOWN' : 'UP',
+      value: Number(buffMatch[4]),
+      duration: Number(buffMatch[5])
+    };
+  }
+
+  return null;
+};
 const mapFolder = (u) => {
   if (!u) return '';
   return u.replaceAll('>', '__').replaceAll('<', '_').replaceAll('#', '%');
 };
 
 const EFFECT_PATTERNS = [
+  [/secret\s*seal|membrane|max\s*barriers.*down|max\s*spirit\s*power.*down/i, 'SECRET_SEAL'],
   [/\[field\]/i, 'FIELD_EFFECT'],
   [/reduces?\s+[\d.]+%.*dmg|dmg\s*reduction|incoming\s*dmg\s*reduction|dmg\s*taken/i, 'DMG_REDUCTION'],
   [/reduces?\s+skill\s*cds?|skill\s*cd\s*reduction|cooldown\s*reduction/i, 'SKILL_CD_REDUCTION'],
@@ -71,7 +382,6 @@ const EFFECT_PATTERNS = [
   [/paralyze/i, 'ANOMALY_PARALYZE'],
   [/poison/i, 'ANOMALY_POISON'],
   [/blind|dark/i, 'ANOMALY_BLIND']
-  
 ];
 
 const ensureValidEffectCode = (rawCode, rawText, validCodesSet) => {
@@ -85,6 +395,25 @@ const ensureValidEffectCode = (rawCode, rawText, validCodesSet) => {
   return 'DMG_UP';
 };
 
+const parseBulletStats = (bl = {}) => {
+  const raw = String(bl.raw_stats || '');
+  const m = raw.match(/PWR\s+([\d.]+)\s+ACC\s+([\d.]+)%?\s+CRI\s+([\d.]+)%?\s+x(\d+)(?:\s+(\d+))?/i);
+
+  const numOr = (val, fallback) => {
+    if (val === undefined || val === null || val === '') return fallback;
+    const n = Number(val);
+    return Number.isNaN(n) ? fallback : n;
+  };
+
+  return {
+    pwr: numOr(bl.pwr ?? bl.power, m ? parseFloat(m[1]) : 0),
+    acc: numOr(bl.acc ?? bl.accuracy, m ? parseInt(m[2], 10) : 100),
+    cri: numOr(bl.cri ?? bl.crit_rate ?? bl.crit, m ? parseInt(m[3], 10) : 0),
+    bullet_count: numOr(bl.bullet_count ?? bl.count, m ? parseInt(m[4], 10) : 1),
+    boost_cost: numOr(bl.boost_cost ?? bl.p_cost, m && m[5] !== undefined ? parseInt(m[5], 10) : 0),
+  };
+};
+
 const normalizeDamageType = (damageType, rawStats = '') => {
   const upper = String(damageType || '').trim().toUpperCase();
   if (upper.includes('YIN')) return 'YIN';
@@ -93,34 +422,57 @@ const normalizeDamageType = (damageType, rawStats = '') => {
   return 'YANG';
 };
 
-// 1. Lấy danh sách nhân vật
+// 1. Lấy danh sách nhân vật gọn nhẹ cho trang List
 const getAllFriends = async (req, res) => {
   try {
+    const now = Date.now();
+    if (cachedFriendsList && now - cachedFriendsTime < FRIENDS_CACHE_TTL) {
+      res.set('Cache-Control', 'public, max-age=1800, stale-while-revalidate=3600');
+      return res.status(200).json(cachedFriendsList);
+    }
+
     const [rows] = await pool.query(`
       SELECT 
-        f.*,
-        COALESCE(NULLIF(f.image_url, ''), base.image_url) AS image_url,
-        r.rarity_name,
-        IF(fs.friend_id IS NOT NULL, 1, 0) AS has_details
-      FROM friend f 
+        f.friend_id,
+        f.name,
+        f.universe,
+        f.role,
+        f.is_rebirth,
+        COALESCE(NULLIF(f.image_url, ''), base.image_url) AS image_url
+      FROM friend f
       LEFT JOIN friend base ON f.base_friend_id = base.friend_id
-      JOIN rarity r ON f.rarity_code = r.rarity_code
-      LEFT JOIN friendstat fs ON f.friend_id = fs.friend_id
-      ORDER BY f.sort_order ASC, f.friend_id ASC
+      ORDER BY f.is_rebirth ASC, f.sort_order ASC, f.friend_id ASC
     `);
 
+    cachedFriendsList = rows;
+    cachedFriendsTime = now;
+
+    res.set('Cache-Control', 'public, max-age=1800, stale-while-revalidate=3600');
     res.status(200).json(rows);
   } catch (error) {
     console.error("Lỗi Database:", error);
     res.status(500).json({ error: "Không thể lấy dữ liệu nhân vật" });
   }
 };
-
 // 2. Thêm nhân vật
 const addFriend = async (req, res) => {
   try {
     const { name, rarity_code, universe, role, image_url, is_rebirth, base_friend_id } = req.body;
 
+    if (is_rebirth) {
+  const [existing] = await pool.query(
+    `SELECT friend_id FROM friend 
+     WHERE is_rebirth = 1 
+       AND (
+         (base_friend_id IS NOT NULL AND base_friend_id = ?) 
+         OR (universe = ? AND LOWER(name) = LOWER(?))
+       )`,
+    [base_friend_id || 0, universe || '', name || '']
+  );
+  if (existing.length > 0) {
+    return res.status(400).json({ error: "Nhân vật tái sinh đã tồn tại" });
+  }
+}
     if (universe) {
       const folderName = mapFolder(universe);
       const universeDirPath = path.join(ROOT_DIR, folderName);
@@ -139,6 +491,8 @@ const addFriend = async (req, res) => {
         base_friend_id || null
       ]
     );
+
+    invalidateFriendsCache();
 
     res.status(201).json({
       message: "Thêm nhân vật thành công!",
@@ -201,6 +555,8 @@ const updateFriend = async (req, res) => {
       await pool.query('UPDATE friend SET image_url = ? WHERE base_friend_id = ?', [image_url, id]);
     }
 
+    invalidateFriendsCache();
+
     res.status(200).json({ message: "Cập nhật thành công!" });
   } catch (error) {
     console.error("Lỗi cập nhật nhân vật:", error);
@@ -214,6 +570,9 @@ const updateSortOrder = async (req, res) => {
     const { id } = req.params;
     const { sort_order } = req.body;
     await pool.query('UPDATE friend SET sort_order = ? WHERE friend_id = ?', [sort_order, id]);
+
+    invalidateFriendsCache();
+
     res.status(200).json({ message: "Đã cập nhật thứ tự" });
   } catch (error) {
     res.status(500).json({ error: "Lỗi server" });
@@ -237,6 +596,8 @@ const deleteFriend = async (req, res) => {
 
     const [result] = await pool.query('DELETE FROM friend WHERE friend_id = ?', [id]);
     if (result.affectedRows === 0) return res.status(404).json({ error: "Không tìm thấy nhân vật để xóa." });
+
+    invalidateFriendsCache();
 
     res.status(200).json({ message: "Xóa nhân vật thành công!" });
   } catch (error) {
@@ -399,13 +760,48 @@ const getFriendById = async (req, res) => {
 
       if (bulletIds.length > 0) {
         const [[props], [killers]] = await Promise.all([
-          pool.query('SELECT bullet_id, property_text FROM bulletproperty WHERE bullet_id IN (?) ORDER BY property_index', [bulletIds]),
+          pool.query(`
+            SELECT 
+              bp.bullet_id,
+              bp.property_index,
+              bp.property_code,
+              bp.target,
+              bp.effect_code,
+              bp.sub_type,
+              bp.direction,
+              bp.value,
+              bp.duration,
+              bpd.property_name,
+              bpd.category,
+              bpd.template_text,
+              bpd.default_value,
+              bpd.icon_url,
+              eff.effect_name
+            FROM bulletproperty bp
+            INNER JOIN bullet_property_dict bpd ON bp.property_code = bpd.property_code
+            LEFT JOIN effect eff ON bp.effect_code = eff.effect_code
+            WHERE bp.bullet_id IN (?)
+            ORDER BY bp.property_index
+          `, [bulletIds]),
           pool.query('SELECT bullet_id, killer_name FROM bulletkiller WHERE bullet_id IN (?)', [bulletIds])
         ]);
 
         props.forEach(p => {
           if (!propsMap[p.bullet_id]) propsMap[p.bullet_id] = [];
-          propsMap[p.bullet_id].push(p.property_text);
+          propsMap[p.bullet_id].push({
+            property_code: p.property_code,
+            property_name: p.property_name,
+            category: p.category,
+            target: p.target,
+            effect_code: p.effect_code,
+            effect_name: p.effect_name || '',
+            sub_type: p.sub_type,
+            direction: p.direction,
+            value: p.value !== null ? Number(p.value) : null,
+            duration: p.duration !== null ? Number(p.duration) : null,
+            icon_url: p.icon_url || '',
+            property_text: formatBulletPropertyText(p)
+          });
         });
 
         killers.forEach(k => {
@@ -420,13 +816,29 @@ const getFriendById = async (req, res) => {
         effectsMap[e.spellcard_id].push(e);
       });
 
-      const bulletsMap = {};
+     const bulletsMap = {};
       bullets.forEach(b => {
         if (!bulletsMap[b.spellcard_id]) bulletsMap[b.spellcard_id] = [];
+        const pwr = Number(b.pwr ?? 0);
+        const acc = Number(b.acc ?? 100);
+        const cri = Number(b.cri ?? 0);
+        const bulletCount = Number(b.bullet_count ?? 1);
+        const boostCost = Number(b.boost_cost ?? 0);
+
         bulletsMap[b.spellcard_id].push({
           id: b.bullet_id,
-          raw_stats: b.raw_stats,
-          damage_type: normalizeDamageType(b.damage_type, b.raw_stats),
+          pwr,
+          power: pwr,
+          acc,
+          accuracy: acc,
+          cri,
+          crit_rate: cri,
+          crit: cri,
+          bullet_count: bulletCount,
+          count: bulletCount,
+          boost_cost: boostCost,
+          p_cost: boostCost,
+          damage_type: normalizeDamageType(b.damage_type),
           element: b.element,
           bullet_type: b.bullet_type,
           properties: propsMap[b.bullet_id] || [],
@@ -503,7 +915,10 @@ const updateFriendDetails = async (req, res) => {
   try {
     await connection.beginTransaction();
 
-    const validCodesSet = await getValidEffectCodes(connection);
+    const [validCodesSet, bulletPropDict] = await Promise.all([
+      getValidEffectCodes(connection),
+      getBulletPropertyDict(connection)
+    ]);
 
     const [, [oldSpellcards]] = await Promise.all([
       connection.query(
@@ -531,7 +946,6 @@ const updateFriendDetails = async (req, res) => {
       return isNaN(parsed) ? def : parsed;
     };
 
-    // 1. Xóa dữ liệu cũ & Upsert Stats
     const cleanupPromises = [
       connection.query('DELETE FROM friendtag WHERE friend_id = ?', [id]),
       connection.query('DELETE FROM friendskilleffect WHERE friend_id = ?', [id]),
@@ -588,7 +1002,6 @@ const updateFriendDetails = async (req, res) => {
     }
     await Promise.all(parentDeletePromises);
 
-    // 2. Bulk Insert Tags, Skills, Ability, Passives & Spellcards
     const phase1InsertPromises = [];
 
     if (Array.isArray(unit_tags) && unit_tags.length > 0) {
@@ -626,7 +1039,9 @@ const updateFriendDetails = async (req, res) => {
               eff.is_recurring ? 1 : 0,
               eff.scale_by || 'NONE',
               eff.element_code || null,
-              validCode === 'FIELD_EFFECT' ? (eff.field_stat || null) : null,
+              ['FIELD_EFFECT', 'SECRET_SEAL', 'SYSTEM_MODIFIER'].includes(validCode)
+              ? (eff.field_stat || null)
+              : null,
               eff.sync_from_stat || null,
               eff.sync_to_stat || null,
               rawText || null
@@ -730,7 +1145,6 @@ const updateFriendDetails = async (req, res) => {
       Promise.all(scInsertPromises)
     ]);
 
-    // 3. Bulk Insert Skill Effects + Spellcard Effects + Toàn bộ Bullet Lines (1 lệnh duy nhất)
     const phase2Promises = [];
 
     if (allSkillEffectRows.length > 0) {
@@ -788,10 +1202,15 @@ const updateFriendDetails = async (req, res) => {
           sc.bullet_lines.forEach((bl, bIdx) => {
             const lineIndex = bIdx + 1;
             const dmgType = normalizeDamageType(bl.damage_type, bl.raw_stats);
+            const bStats = parseBulletStats(bl);
             allBulletRows.push([
               spellcardId,
               lineIndex,
-              bl.raw_stats || '',
+              bStats.pwr,
+              bStats.acc,
+              bStats.cri,
+              bStats.bullet_count,
+              bStats.boost_cost,
               dmgType,
               bl.element || '',
               bl.bullet_type || ''
@@ -816,7 +1235,7 @@ const updateFriendDetails = async (req, res) => {
     if (allBulletRows.length > 0) {
       phase2Promises.push(
         connection.query(
-          'INSERT INTO bulletline (spellcard_id, line_index, raw_stats, damage_type, element, bullet_type) VALUES ?',
+          'INSERT INTO bulletline (spellcard_id, line_index, pwr, acc, cri, bullet_count, boost_cost, damage_type, element, bullet_type) VALUES ?',
           [allBulletRows]
         )
       );
@@ -824,7 +1243,6 @@ const updateFriendDetails = async (req, res) => {
 
     await Promise.all(phase2Promises);
 
-    // 4. Lấy lại bullet_id vừa tạo & Bulk Insert Properties + Killers
     if (bulletMetaList.length > 0) {
       const newScIds = scResults.map(r => r[0].insertId);
       const [insertedBullets] = await connection.query(
@@ -845,8 +1263,22 @@ const updateFriendDetails = async (req, res) => {
         if (!bulletId) return;
 
         if (Array.isArray(bl.properties)) {
-          bl.properties.forEach((pText, pIdx) => {
-            allPropRows.push([bulletId, pIdx + 1, pText]);
+          let propIdx = 1;
+          bl.properties.forEach((rawProp) => {
+            const norm = normalizeBulletPropertyRow(rawProp, bulletPropDict.byCode, validCodesSet);
+            if (!norm) return;
+
+            allPropRows.push([
+              bulletId,
+              propIdx++,
+              norm.property_code,
+              norm.target,
+              norm.effect_code,
+              norm.sub_type,
+              norm.direction,
+              norm.value,
+              norm.duration
+            ]);
           });
         }
 
@@ -860,7 +1292,12 @@ const updateFriendDetails = async (req, res) => {
       const phase3Promises = [];
       if (allPropRows.length > 0) {
         phase3Promises.push(
-          connection.query('INSERT INTO bulletproperty (bullet_id, property_index, property_text) VALUES ?', [allPropRows])
+          connection.query(
+            `INSERT INTO bulletproperty 
+            (bullet_id, property_index, property_code, target, effect_code, sub_type, direction, value, duration) 
+            VALUES ?`,
+            [allPropRows]
+          )
         );
       }
       if (allKillerRows.length > 0) {
@@ -874,6 +1311,8 @@ const updateFriendDetails = async (req, res) => {
     }
 
     await connection.commit();
+    invalidateFriendsCache();
+
     res.status(200).json({ message: "Lưu thành công toàn bộ dữ liệu nhân vật!" });
   } catch (error) {
     await connection.rollback();
@@ -897,5 +1336,6 @@ module.exports = {
   getFriendDetails: getFriendById,
   getFriendDetail: getFriendById,
   updateFriendDetails,
-  updateFriendDetail: updateFriendDetails
+  updateFriendDetail: updateFriendDetails,
+  getBulletPropertiesDict
 };

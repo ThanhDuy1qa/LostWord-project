@@ -10,7 +10,8 @@ const {
   getFriendSuggestions,
   getFriendJsonData,
   getFriendById,
-  updateFriendDetails
+  updateFriendDetails,
+  getBulletPropertiesDict
 } = require('../controllers/friendController');
 
 // 1. Lấy tất cả nhân vật & Thêm mới
@@ -19,6 +20,8 @@ router.post('/', addFriend);
 
 // 2. Lấy danh sách độ hiếm (Rarity)
 router.get('/rarities', getRarities);
+
+router.get('/bullet-properties-dict', getBulletPropertiesDict);
 
 // 3. Gợi ý Universe & Name
 router.get('/suggestions', getFriendSuggestions);

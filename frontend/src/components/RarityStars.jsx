@@ -65,7 +65,7 @@ const RarityStars = ({ rarity = 0, size = 'sm' }) => {
     );
   }
 
-  // Các cấp sao thường (1★ - 4★)
+  // Các cấp sao thường: 4★ màu vàng (#C99E4E), từ 3★ trở xuống màu trắng xám (#B8B4AC)
   const textSize =
     size === 'lg'
       ? 'text-base'
@@ -73,9 +73,12 @@ const RarityStars = ({ rarity = 0, size = 'sm' }) => {
       ? 'text-sm'
       : 'text-xs';
 
+  const starColorClass =
+    count === 4 ? 'text-[#C99E4E]' : 'text-[#B8B4AC]';
+
   return (
     <span
-      className={`text-[#C99E4E] ${textSize} tracking-widest shrink-0`}
+      className={`${starColorClass} ${textSize} tracking-widest shrink-0`}
       title={`${count}★ Story Card`}
     >
       {'★'.repeat(count)}

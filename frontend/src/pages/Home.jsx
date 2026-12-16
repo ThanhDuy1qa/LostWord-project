@@ -1,35 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { API_BASE_URL } from '../config/api';
+import { getStoryCardImageUrl } from '../utils/imageUtils';
 
 const Home = () => {
   const [bgImages, setBgImages] = useState([]);
-  // Dùng 2 lớp ảnh (A và B) để chuyển cảnh đan xen (Cross-fade), loại bỏ khoảng đen
   const [layers, setLayers] = useState({ a: '', b: '' });
   const [activeLayer, setActiveLayer] = useState('a');
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
 
-  // 1. Chuẩn hóa đường dẫn hình ảnh Story Card
-  const getFullImageUrl = (imgUrl) => {
-    if (!imgUrl) return '';
-    let path = String(imgUrl).trim();
-
-    if (path.startsWith('http://') || path.startsWith('https://')) {
-      return path;
-    }
-
-    if (!/\.(webp|png|jpg|jpeg)$/i.test(path)) {
-      path = `${path}.webp`;
-    }
-
-    if (!path.startsWith('/')) {
-      path = `/image/storycard/${path}`;
-    }
-
-    return path;
-  };
-
-  // 2. Tải danh sách Story Cards từ Server
+  // 1. Tải danh sách Story Cards từ Server và chuyển sang URL Cloudinary
   useEffect(() => {
     let isMounted = true;
 
@@ -43,12 +23,11 @@ const Home = () => {
         const images = cardsList
           .map((card) => card.image_url || card.image || card.url)
           .filter((img) => Boolean(img))
-          .map((img) => getFullImageUrl(img));
+          .map((img) => getStoryCardImageUrl(img));
 
         if (isMounted && images.length > 0) {
           setBgImages(images);
 
-          // Tải trước ảnh đầu tiên trước khi hiển thị
           const firstUrl = images[Math.floor(Math.random() * images.length)];
           const preloadImg = new Image();
           preloadImg.src = firstUrl;
@@ -69,14 +48,13 @@ const Home = () => {
     };
   }, []);
 
-  // 3. Tự động đổi hình ngẫu nhiên mỗi 5 giây (Tạm dừng khi đang mở xem hình to)
+  // 2. Tự động đổi hình ngẫu nhiên mỗi 5 giây
   useEffect(() => {
     if (bgImages.length <= 1 || isLightboxOpen) return;
 
     const interval = setInterval(() => {
       const nextUrl = bgImages[Math.floor(Math.random() * bgImages.length)];
 
-      // Tải ngầm ảnh kế tiếp vào bộ nhớ trước
       const imgLoader = new Image();
       imgLoader.src = nextUrl;
 
@@ -95,7 +73,7 @@ const Home = () => {
     return () => clearInterval(interval);
   }, [bgImages, isLightboxOpen]);
 
-  // 4. Hỗ trợ nhấn phím ESC để đóng khung xem ảnh to
+  // 3. Hỗ trợ nhấn phím ESC để đóng khung xem ảnh to
   useEffect(() => {
     if (!isLightboxOpen) return;
 
@@ -117,7 +95,7 @@ const Home = () => {
       title="Nhấn để xem toàn bộ hình nền"
       className="relative min-h-[calc(100vh-80px)] flex items-center justify-center overflow-hidden bg-[#0d0d11] cursor-zoom-in select-none"
     >
-      {/* 🌟 LỚP ẢNH NỀN A (Sáng hơn + Hiệu ứng Zoom & Làm nét rõ rệt khi chuyển) */}
+      {/* LỚP ẢNH NỀN A */}
       {layers.a && (
         <div
           className={`absolute inset-0 bg-cover bg-center transition-all duration-[1200ms] ease-out ${
@@ -131,7 +109,7 @@ const Home = () => {
         />
       )}
 
-      {/* 🌟 LỚP ẢNH NỀN B */}
+      {/* LỚP ẢNH NỀN B */}
       {layers.b && (
         <div
           className={`absolute inset-0 bg-cover bg-center transition-all duration-[1200ms] ease-out ${
@@ -145,7 +123,6 @@ const Home = () => {
         />
       )}
 
-      {/* LỚP PHỦ NHẸ ĐỂ GIỮ CHỮ ĐỌC RÕ NHƯNG VẪN SÁNG HÌNH */}
       <div className="absolute inset-0 bg-gradient-to-t from-[#0f0f12]/80 via-[#0f0f12]/30 to-[#0f0f12]/20 pointer-events-none" />
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(0,0,0,0.45)_0%,transparent_80%)] pointer-events-none" />
 
@@ -163,7 +140,7 @@ const Home = () => {
         </p>
       </div>
 
-      {/* 🖼️ KHUNG XEM HÌNH NỀN KÍCH THƯỚC LỚN KHI ẤN VÀO */}
+      {/* KHUNG XEM HÌNH NỀN KÍCH THƯỚC LỚN */}
       {isLightboxOpen && activeImageUrl && (
         <div
           onClick={(e) => {

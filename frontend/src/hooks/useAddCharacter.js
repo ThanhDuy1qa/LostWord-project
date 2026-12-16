@@ -1,13 +1,14 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import axios from 'axios';
-import { API_BASE_URL } from '../config/api';
+import { friendService } from '../services/friendService';
+import { buildFriendImageUrl } from '../utils/imageUtils';
 
 const DEFAULT_FORM = {
   name: '',
   rarity_code: 'GENERAL',
   universe: 'L1',
   role: 'Attack',
-  image_url: '/image/friend/'
+  image_url: ''
 };
 
 export const useAddCharacter = () => {
@@ -22,17 +23,17 @@ export const useAddCharacter = () => {
 
     const fetchData = async () => {
       try {
-        const [friendRes, rarityRes] = await Promise.all([
-          axios.get(`${API_BASE_URL}/friends`, { signal: controller.signal }),
-          axios.get(`${API_BASE_URL}/friends/rarities`, { signal: controller.signal })
+        const [friendsData, raritiesData] = await Promise.all([
+          friendService.getAll(controller.signal),
+          friendService.getRarities(controller.signal)
         ]);
 
-        const l1Chars = friendRes.data
+        const l1Chars = (friendsData || [])
           .filter(f => f.universe === 'L1')
           .map(f => f.name);
 
         setL1Names([...new Set(l1Chars)]);
-        setRarityList(rarityRes.data || []);
+        setRarityList(raritiesData || []);
       } catch (error) {
         if (!axios.isCancel(error)) {
           console.error("Lỗi lấy dữ liệu từ DB:", error);
@@ -49,9 +50,8 @@ export const useAddCharacter = () => {
 
     setFormData(prev => {
       const updated = { ...prev, [name]: value };
-      if (name === 'name') {
-        const cleanName = value.trim().replace(/\s+/g, '_');
-        updated.image_url = cleanName ? `/image/friend/${cleanName}` : '/image/friend/';
+      if (name === 'name' || name === 'universe') {
+        updated.image_url = buildFriendImageUrl(updated.name, updated.universe);
       }
       return updated;
     });
@@ -62,11 +62,10 @@ export const useAddCharacter = () => {
   }, []);
 
   const handleSelectName = useCallback((selectedName) => {
-    const cleanName = selectedName.trim().replace(/\s+/g, '_');
     setFormData(prev => ({
       ...prev,
       name: selectedName,
-      image_url: `/image/friend/${cleanName}`
+      image_url: buildFriendImageUrl(selectedName, prev.universe)
     }));
     setShowSuggestions(false);
   }, []);
@@ -74,7 +73,7 @@ export const useAddCharacter = () => {
   const handleSubmit = useCallback(async (e) => {
     e.preventDefault();
     try {
-      await axios.post(`${API_BASE_URL}/friends`, formData);
+      await friendService.create(formData);
       setMessage('✅ Thêm Nhân Vật thành công!');
       setFormData(DEFAULT_FORM);
       setShowSuggestions(false);
@@ -84,7 +83,6 @@ export const useAddCharacter = () => {
     }
   }, [formData]);
 
-  // 🌟 Memoize kết quả lọc danh sách tên
   const filteredNames = useMemo(() => {
     if (!formData.name.trim()) return [];
     const term = formData.name.toLowerCase();

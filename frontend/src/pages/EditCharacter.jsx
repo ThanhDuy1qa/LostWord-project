@@ -1,5 +1,5 @@
 import React from 'react';
-import { getCharacterImageUrl } from '../utils/characterUtils';
+import { getFriendDisplayUrl } from '../utils/imageUtils';
 import { useEditCharacter } from '../hooks/useEditCharacter';
 
 const FALLBACK_IMAGE = 'https://via.placeholder.com/300x400?text=No+Image';
@@ -22,7 +22,7 @@ const EditCharacter = () => {
           <div className="w-full">
             <div className="w-full aspect-[3/4] bg-black rounded-xl overflow-hidden border-2 border-gray-600 shadow-lg relative">
               <img 
-                src={getCharacterImageUrl(formData.universe, originalImageUrl || formData.image_url)} 
+                src={getFriendDisplayUrl(originalImageUrl || formData.image_url, formData.universe, formData.name)} 
                 alt="Preview" 
                 className="w-full h-full object-cover"
                 onError={(e) => { 

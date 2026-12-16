@@ -1,21 +1,97 @@
 import React, { memo, useMemo } from 'react';
-import { FIELD_STAT_OPTIONS } from '../hooks/useEditFriendDetail';
+import { FIELD_STAT_OPTIONS } from '../utils/friendParsers';
 import { resolveEffectIcon } from '../utils/iconResolver';
+import {
+  EFFECT_TARGETS,
+  SYNC_STAT_OPTIONS,
+  SCALING_CODES,
+  SCALING_STAT_OPTIONS,
+  RECURRING_CODES,
+  NO_VALUE_CODES,
+} from '../constants/friendDetailConfig';
 
-const STAT_OPTIONS = ['Agility', 'Yin ATK', 'Yang ATK', 'Yin DEF', 'Yang DEF'];
-
-// 4 hiệu ứng tự chuyển sang Recurring khi Turn > 1 (và không phải vĩnh viễn)
-const RECURRING_CODES = new Set([
-  'BARRIER_ADD',
-  'HP_RECOVERY',
-  'SPIRIT_POWER_UP',
-  'UNBIND',
-]);
+const SCALING_CONDITIONS = {
+  RESONANCE: 'per front guard',
+  TEAMWORK: 'per Yukkuri',
+  SHOWTIME: 'per LW Live',
+  BUDDIES: 'per Yukkuri',
+};
 
 const calcRecurring = (code, duration, isInfinite) =>
   RECURRING_CODES.has(String(code || '').toUpperCase().trim()) && !isInfinite && Number(duration) > 1
     ? 1
     : 0;
+
+const getSwitchedEffectPatch = (upperNew, eff, selectedDict, currentGroup) => {
+  const group = selectedDict?.effect_group || selectedDict?.ui_group || currentGroup;
+  const base = {
+    effect_code: selectedDict?.effect_code || upperNew,
+    ui_group: group,
+    effect_group: group,
+    direction: eff.direction || 'UP',
+    target: eff.target === 'FIELD' ? 'SELF' : eff.target || 'SELF',
+    field_stat: '',
+    base_value: 0,
+    value: eff.value,
+    duration: eff.duration || 3,
+    sync_from_stat: '',
+    sync_to_stat: '',
+    effect_text: selectedDict?.effect_name || eff.effect_text || upperNew,
+  };
+
+  if (upperNew === 'FIELD_EFFECT') {
+    return { ...base, target: 'FIELD', field_stat: eff.field_stat || 'YANG_ATK', base_value: eff.base_value ?? -50, value: eff.value ?? 50 };
+  }
+  if (upperNew === 'SECRET_SEAL') {
+    return { ...base, target: 'ALLIES', field_stat: eff.field_stat || 'YIN_ATK', value: 200 };
+  }
+  if (upperNew === 'ANTIPHASE') {
+    return {
+      ...base,
+      target: 'ALLIES',
+      field_stat: eff.field_stat || 'Yang ATK',
+      base_value: eff.base_value ?? -50,
+      value: eff.value ?? 50,
+      sync_from_stat: eff.sync_from_stat || 'Yang ATK',
+      sync_to_stat: eff.sync_to_stat || 'Agility',
+    };
+  }
+  if (upperNew === 'STAT_SYNC') {
+    return {
+      ...base,
+      target: 'ALLIES',
+      value: eff.value ?? 50,
+      sync_from_stat: eff.sync_from_stat || 'Yang ATK',
+      sync_to_stat: eff.sync_to_stat || 'Agility',
+    };
+  }
+  if (SCALING_CODES.has(upperNew)) {
+    return {
+      ...base,
+      target: 'ALLIES',
+      field_stat: eff.field_stat || 'DMG (%)',
+      base_value: upperNew === 'SHOWTIME' || upperNew === 'BUDDIES' ? 5 : 0,
+      value: 5,
+      effect_text: SCALING_CONDITIONS[upperNew],
+    };
+  }
+  if (upperNew === 'SPELL_CD_DELAY') {
+    return { ...base, direction: 'DOWN', target: 'ENEMIES', value: 1, duration: 1 };
+  }
+  if (NO_VALUE_CODES.has(upperNew)) {
+    const isTurnless = upperNew === 'QUICK' || upperNew === 'CHARGE';
+    return {
+      ...base,
+      value: 0,
+      target: isTurnless ? 'SELF' : 'ENEMIES',
+      duration: isTurnless ? 0 : (eff.duration || 2),
+    };
+  }
+  if (RECURRING_CODES.has(upperNew)) {
+    return { ...base, duration: 0 };
+  }
+  return base;
+};
 
 const EffectRowItem = ({
   eff = {},
@@ -25,395 +101,443 @@ const EffectRowItem = ({
   onChange,
   onRemove,
   onAddBreak,
+  onAddSystemMod,
 }) => {
   const effectiveContext = context || (isSkill ? 'SKILL' : 'STORYCARD');
   const upperCode = String(eff.effect_code || '').toUpperCase();
 
-  const isField = upperCode === 'FIELD_EFFECT';
-  const isFieldBreak = String(eff.trigger_type || '').toUpperCase() === 'FIELD_BREAK';
-  const isSync = upperCode === 'STAT_SYNC' || upperCode === 'STAT SYNC';
-  const isAntiphase = upperCode === 'ANTIPHASE';
+  const flags = {
+    isField: upperCode === 'FIELD_EFFECT',
+    isSecretSeal: upperCode === 'SECRET_SEAL',
+    isSystemMod: upperCode === 'SYSTEM_MODIFIER',
+    isFieldBreak: String(eff.trigger_type || '').toUpperCase() === 'FIELD_BREAK',
+    isSync: upperCode === 'STAT_SYNC' || upperCode === 'STAT SYNC',
+    isAntiphase: upperCode === 'ANTIPHASE',
+    isScaling: SCALING_CODES.has(upperCode),
+    isSpellCdDelay: upperCode === 'SPELL_CD_DELAY',
+    isNoValue: NO_VALUE_CODES.has(upperCode),
+  };
 
-  const uniqueGroups = useMemo(() => {
-    const groups = new Set();
-    effectDict.forEach((d) => {
-      const g = d.effect_group || d.ui_group;
-      if (g) groups.add(g);
-    });
-    return Array.from(groups);
+  // Một lần duyệt duy nhất tạo dictMap + groupedEffects
+  const { dictMap, groupedEffects, uniqueGroups } = useMemo(() => {
+    const map = new Map();
+    const groups = new Map();
+
+    for (const item of effectDict) {
+      const code = String(item.effect_code || '').toUpperCase();
+      if (!code) continue;
+      map.set(code, item);
+      if (code === 'SYSTEM_MODIFIER') continue;
+
+      const g = item.effect_group || item.ui_group;
+      if (g) {
+        if (!groups.has(g)) groups.set(g, []);
+        groups.get(g).push(item);
+      }
+    }
+
+    for (const list of groups.values()) {
+      list.sort((a, b) => (a.effect_name || '').localeCompare(b.effect_name || ''));
+    }
+
+    return { dictMap: map, groupedEffects: groups, uniqueGroups: Array.from(groups.keys()) };
   }, [effectDict]);
 
-  const dictMatch = useMemo(() => {
-    return eff.effect_code
-      ? effectDict.find((d) => String(d.effect_code).toUpperCase() === upperCode)
-      : null;
-  }, [eff.effect_code, upperCode, effectDict]);
-
-  const currentGroup =
-    eff.ui_group || eff.effect_group || dictMatch?.effect_group || dictMatch?.ui_group || '';
-
-  const availableEffects = useMemo(() => {
-    if (!currentGroup) return [];
-    return effectDict
-      .filter((d) => (d.effect_group || d.ui_group) === currentGroup)
-      .sort((a, b) => (a.effect_name || '').localeCompare(b.effect_name || ''));
-  }, [effectDict, currentGroup]);
+  const dictMatch = upperCode ? dictMap.get(upperCode) : null;
+  const currentGroup = eff.ui_group || eff.effect_group || dictMatch?.effect_group || dictMatch?.ui_group || '';
+  const availableEffects = groupedEffects.get(currentGroup) || [];
 
   const { src: iconSrc, fallback: iconFallback } = useMemo(
-    () => resolveEffectIcon({ eff, dictMatch, context: effectiveContext }),
-    [eff, dictMatch, effectiveContext]
+    () => resolveEffectIcon({ eff, dictMatch, dictList: effectDict, context: effectiveContext }),
+    [eff, dictMatch, effectDict, effectiveContext]
   );
 
-  const handleGroupChange = (e) => {
-    const newGroup = e.target.value;
-    onChange({
-      ...eff,
-      ui_group: newGroup,
-      effect_group: newGroup,
-      effect_code: '',
-      is_recurring: 0,
-    });
-  };
-
-  const handleCodeChange = (e) => {
-    const newCode = e.target.value;
-    const upperNew = String(newCode).toUpperCase();
-    const selectedDict = effectDict.find((d) => d.effect_code === newCode);
-    const group = selectedDict?.effect_group || selectedDict?.ui_group || currentGroup;
-
-    const switchingToField = upperNew === 'FIELD_EFFECT';
-    const switchingToAntiphase = upperNew === 'ANTIPHASE';
-    const switchingToSync = upperNew === 'STAT_SYNC';
-    const switchingToInstant = RECURRING_CODES.has(upperNew);
-    const nextDuration = switchingToInstant ? 0 : (eff.duration || 3);
-
-    onChange({
-      ...eff,
-      effect_code: newCode,
-      ui_group: group,
-      effect_group: group,
-      target: switchingToField
-        ? 'FIELD'
-        : switchingToSync || switchingToAntiphase
-        ? 'ALLIES'
-        : eff.target === 'FIELD'
-        ? 'SELF'
-        : eff.target,
-      field_stat: switchingToField
-        ? eff.field_stat || 'YANG_ATK'
-        : switchingToAntiphase
-        ? eff.field_stat || 'Yang ATK'
-        : '',
-      base_value: switchingToField
-        ? (eff.base_value ?? -50)
-        : switchingToAntiphase
-        ? (eff.base_value ?? -50)
-        : 0,
-      value:
-        switchingToField || switchingToAntiphase || switchingToSync
-          ? (eff.value ?? 50)
-          : eff.value,
-      duration: nextDuration,
-      is_recurring: calcRecurring(upperNew, nextDuration, eff.is_infinite),
-      sync_from_stat:
-        switchingToSync || switchingToAntiphase ? eff.sync_from_stat || 'Yang ATK' : '',
-      sync_to_stat:
-        switchingToSync || switchingToAntiphase ? eff.sync_to_stat || 'Agility' : '',
-      effect_text: selectedDict?.effect_name || eff.effect_text || newCode,
-    });
-  };
-
   const handleFieldChange = (field, value) => {
-    const next = {
-      ...eff,
-      [field]: value,
-    };
+    const next = { ...eff, [field]: value };
     next.is_recurring = calcRecurring(next.effect_code, next.duration, next.is_infinite);
     onChange(next);
   };
 
-  const handleSignedNumberInput = (field, rawVal) => {
-    if (rawVal === '' || rawVal === '-' || rawVal === '+') {
-      handleFieldChange(field, rawVal);
-      return;
-    }
+  const handleSignedInput = (field, rawVal) => {
+    if (rawVal === '' || rawVal === '-' || rawVal === '+') return handleFieldChange(field, rawVal);
     const parsed = parseFloat(rawVal);
-    handleFieldChange(field, isNaN(parsed) ? 0 : parsed);
+    handleFieldChange(field, Number.isNaN(parsed) ? 0 : parsed);
   };
 
-  const normalizeSignedNumberBlur = (field) => {
-    const parsed = parseFloat(eff[field]);
-    handleFieldChange(field, isNaN(parsed) ? 0 : parsed);
+  const handleCodeChange = (newCode) => {
+    const upperNew = String(newCode).toUpperCase();
+    const patch = getSwitchedEffectPatch(upperNew, eff, dictMap.get(upperNew), currentGroup);
+    onChange({
+      ...eff,
+      ...patch,
+      effect_code: newCode,
+      is_recurring: calcRecurring(upperNew, patch.duration, eff.is_infinite),
+    });
   };
+
+  const rowTheme = flags.isSecretSeal
+    ? 'bg-[#211926] border-[#6E4D82]'
+    : flags.isSystemMod
+    ? 'ml-6 bg-[#1C1821] border-[#59436B] border-l-4 border-l-[#9A7BB0]'
+    : flags.isField
+    ? 'bg-[#172126] border-[#436D7D]'
+    : flags.isFieldBreak
+    ? 'ml-6 bg-[#211C16] border-[#785E3A] border-l-4 border-l-[#C8A464]'
+    : flags.isAntiphase
+    ? 'bg-[#181B26] border-[#4A5580]'
+    : flags.isScaling
+    ? 'bg-[#1B1A24] border-[#5B4F7A]'
+    : 'bg-[#18181C] border-[#383430]';
+
+  const renderTargetSelect = (defaultVal = 'SELF', widthClass = 'w-[100px]') => (
+    <select
+      value={eff.target || defaultVal}
+      onChange={(e) => handleFieldChange('target', e.target.value)}
+      className={`${widthClass} flex-shrink-0 bg-[#101013] border border-[#453E36] rounded p-1.5 outline-none text-xs text-center text-[#DFD5C0]`}
+    >
+      {EFFECT_TARGETS.map((t) => (
+        <option key={t} value={t}>{t.charAt(0) + t.slice(1).toLowerCase()}</option>
+      ))}
+    </select>
+  );
 
   return (
-    <div
-      className={`flex flex-wrap lg:flex-nowrap gap-2 items-center justify-between p-2.5 rounded border transition-all ${
-        isField
-          ? 'bg-gradient-to-r from-cyan-950/35 to-[#18181c] border-cyan-500/70'
-          : isFieldBreak
-          ? 'ml-6 bg-[#1c1815] border-amber-600/60 border-l-4 border-l-amber-400'
-          : isAntiphase
-          ? 'bg-gradient-to-r from-indigo-950/35 to-[#18181c] border-indigo-500/70'
-          : 'bg-[#18181c] border-gray-700'
-      }`}
-    >
-      {isFieldBreak && (
-        <span className="text-[11px] font-bold text-amber-300 bg-amber-950/80 border border-amber-500/50 px-1.5 py-0.5 rounded flex-shrink-0 select-none">
-          └─ Break
+    <div className={`flex flex-wrap lg:flex-nowrap gap-2 items-center justify-between p-2.5 rounded border transition-all ${rowTheme}`}>
+      {flags.isFieldBreak && (
+        <span className="text-[11px] font-bold text-[#E6C78A] bg-[#2B2216] border border-[#6E5836] px-2 py-0.5 rounded flex-shrink-0 select-none">
+          Break
+        </span>
+      )}
+      {flags.isSystemMod && (
+        <span className="text-[11px] font-bold text-[#D4BEE6] bg-[#281E30] border border-[#5E4673] px-2 py-0.5 rounded flex-shrink-0 select-none">
+          Sub-Effect
         </span>
       )}
 
-      {/* ICON HIỆU ỨNG */}
-      <div className="w-8 h-8 flex-shrink-0 bg-gray-900 rounded flex items-center justify-center border border-gray-700 overflow-hidden">
+      {/* ICON */}
+      <div className="w-8 h-8 flex-shrink-0 bg-[#111014] rounded flex items-center justify-center border border-[#3B3630] overflow-hidden">
         {iconSrc ? (
           <img
             key={iconSrc}
             src={iconSrc}
-            alt="Icon"
+            alt="Effect"
             className="w-full h-full object-contain"
             loading="lazy"
             decoding="async"
             onError={(e) => {
-              if (iconFallback && e.currentTarget.src !== window.location.origin + iconFallback) {
-                e.currentTarget.src = iconFallback;
+              const img = e.currentTarget;
+              if (iconFallback && !img.dataset.retriedFallback) {
+                img.dataset.retriedFallback = '1';
+                img.src = iconFallback;
+              } else if (!img.dataset.retriedExt && /\.(webp|png)$/i.test(img.src)) {
+                img.dataset.retriedExt = '1';
+                img.src = img.src.endsWith('.webp') ? img.src.replace(/\.webp$/, '.png') : img.src.replace(/\.png$/, '.webp');
               } else {
-                e.currentTarget.style.display = 'none';
+                img.style.display = 'none';
               }
             }}
           />
         ) : (
-          <span className="text-xs text-gray-500">⚡</span>
+          <span className="text-[10px] font-bold text-[#7A7267]">EFF</span>
         )}
       </div>
 
-      {/* 1. CHỌN NHÓM HIỆU ỨNG */}
-      <select
-        value={currentGroup}
-        onChange={handleGroupChange}
-        className="w-[130px] flex-shrink-0 bg-[#0f0f12] border border-gray-600 rounded p-1.5 outline-none text-xs text-gray-300 focus:border-green-500"
-      >
-        <option value="">-- Chọn Nhóm --</option>
-        {uniqueGroups.map((groupName) => (
-          <option key={groupName} value={groupName}>
-            {groupName}
-          </option>
-        ))}
-      </select>
+      {/* GROUP & CODE SELECTORS */}
+      {!flags.isSystemMod && (
+        <>
+          <select
+            value={currentGroup}
+            onChange={(e) => onChange({ ...eff, ui_group: e.target.value, effect_group: e.target.value, effect_code: '', is_recurring: 0 })}
+            className="w-[130px] flex-shrink-0 bg-[#101013] border border-[#453E36] rounded p-1.5 outline-none text-xs text-[#DFD5C0] focus:border-[#C8A464]"
+          >
+            <option value="">Select Group</option>
+            {uniqueGroups.map((g) => <option key={g} value={g}>{g}</option>)}
+          </select>
 
-      {/* 2. CHỌN MÃ / TÊN HIỆU ỨNG */}
-      <select
-        value={eff.effect_code || ''}
-        onChange={handleCodeChange}
-        disabled={!currentGroup}
-        className={`flex-grow min-w-[135px] bg-[#0f0f12] border border-gray-600 rounded p-1.5 outline-none text-xs text-cyan-400 font-semibold ${
-          !currentGroup ? 'opacity-50 cursor-not-allowed' : 'focus:border-cyan-500'
-        }`}
-      >
-        <option value="">-- Chọn Hiệu Ứng --</option>
-        {availableEffects.map((dict) => (
-          <option key={dict.effect_code} value={dict.effect_code} className="text-white">
-            {dict.effect_name || dict.effect_code}
-          </option>
-        ))}
-      </select>
+          <select
+            value={eff.effect_code || ''}
+            onChange={(e) => handleCodeChange(e.target.value)}
+            disabled={!currentGroup}
+            className={`flex-grow min-w-[135px] bg-[#101013] border border-[#453E36] rounded p-1.5 outline-none text-xs text-[#E6C78A] font-semibold ${
+              !currentGroup ? 'opacity-50 cursor-not-allowed' : 'focus:border-[#C8A464]'
+            }`}
+          >
+            <option value="">Select Effect</option>
+            {availableEffects.map((d) => (
+              <option key={d.effect_code} value={d.effect_code} className="text-[#EDE6D6]">
+                {d.effect_name || d.effect_code}
+              </option>
+            ))}
+          </select>
+        </>
+      )}
 
-      {/* NHÁNH 1: FIELD EFFECT */}
-      {isField ? (
+      {/* SPECIALIZED INPUT BRANCHES */}
+      {flags.isField ? (
         <>
           <select
             value={eff.field_stat || 'YANG_ATK'}
             onChange={(e) => handleFieldChange('field_stat', e.target.value)}
-            className="w-[135px] flex-shrink-0 bg-[#0f0f12] border border-cyan-600/80 rounded p-1.5 outline-none text-xs text-amber-300 font-bold focus:border-cyan-400"
+            className="w-[135px] flex-shrink-0 bg-[#101013] border border-[#4D7787] rounded p-1.5 outline-none text-xs text-[#E6C78A] font-bold"
           >
-            {FIELD_STAT_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value} className="text-white">
-                {opt.label}
-              </option>
-            ))}
+            {FIELD_STAT_OPTIONS.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
           </select>
-
-          <div className="flex items-center gap-1 bg-[#0f0f12] border border-emerald-700/70 rounded px-1.5 py-1 flex-shrink-0">
-            <span className="text-[10px] text-emerald-400 font-bold whitespace-nowrap">Allies %:</span>
+          <div className="flex items-center gap-1 bg-[#101013] border border-[#3B664E] rounded px-1.5 py-1 flex-shrink-0">
+            <span className="text-[10px] text-[#84C7A0] font-bold">Allies %:</span>
             <input
               type="text"
               inputMode="decimal"
               value={eff.value ?? 50}
-              onChange={(e) => handleSignedNumberInput('value', e.target.value)}
-              onBlur={() => normalizeSignedNumberBlur('value')}
-              className="w-11 bg-transparent text-xs text-center font-bold text-emerald-300 outline-none"
+              onChange={(e) => handleSignedInput('value', e.target.value)}
+              onBlur={() => handleFieldChange('value', parseFloat(eff.value) || 0)}
+              className="w-11 bg-transparent text-xs text-center font-bold text-[#A5E0BE] outline-none"
             />
           </div>
-
-          <div className="flex items-center gap-1 bg-[#0f0f12] border border-rose-700/70 rounded px-1.5 py-1 flex-shrink-0">
-            <span className="text-[10px] text-rose-400 font-bold whitespace-nowrap">Enemies %:</span>
+          <div className="flex items-center gap-1 bg-[#101013] border border-[#783E46] rounded px-1.5 py-1 flex-shrink-0">
+            <span className="text-[10px] text-[#E08B96] font-bold">Enemies %:</span>
             <input
               type="text"
               inputMode="decimal"
               value={eff.base_value ?? -50}
-              onChange={(e) => handleSignedNumberInput('base_value', e.target.value)}
-              onBlur={() => normalizeSignedNumberBlur('base_value')}
-              className="w-11 bg-transparent text-xs text-center font-bold text-rose-300 outline-none"
+              onChange={(e) => handleSignedInput('base_value', e.target.value)}
+              onBlur={() => handleFieldChange('base_value', parseFloat(eff.base_value) || 0)}
+              className="w-11 bg-transparent text-xs text-center font-bold text-[#F0A8B1] outline-none"
             />
           </div>
         </>
-      ) : isAntiphase ? (
-        /* NHÁNH 2: ANTIPHASE */
+      ) : flags.isSecretSeal ? (
         <>
-          <div className="flex items-center gap-1 bg-[#0f0f12] p-1 rounded border border-rose-800/80 flex-shrink-0">
-            <span className="text-[10px] text-rose-400 font-bold">Enemies:</span>
+          <select
+            value={eff.field_stat || 'YIN_ATK'}
+            onChange={(e) => handleFieldChange('field_stat', e.target.value)}
+            className="w-[130px] flex-shrink-0 bg-[#101013] border border-[#6E4D82] rounded p-1.5 outline-none text-xs text-[#E6C78A] font-bold"
+          >
+            {FIELD_STAT_OPTIONS.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+          </select>
+          <select
+            value={eff.direction || 'UP'}
+            onChange={(e) => handleFieldChange('direction', e.target.value)}
+            className="w-[90px] flex-shrink-0 bg-[#101013] border border-[#453E36] rounded p-1.5 outline-none text-xs text-center text-[#84C7A0] font-bold"
+          >
+            <option value="UP">UP</option>
+            <option value="DOWN">DOWN</option>
+          </select>
+          <div className="flex items-center gap-1 w-[75px] flex-shrink-0">
+            <span className="text-[10px] text-[#C9B2DB] font-bold">%:</span>
+            <input
+              type="number"
+              value={eff.value ?? 200}
+              onChange={(e) => handleFieldChange('value', parseFloat(e.target.value) || 0)}
+              className="w-full bg-[#101013] border border-[#6E4D82] rounded p-1 text-xs text-center font-bold text-[#EDE6D6] outline-none"
+            />
+          </div>
+          {renderTargetSelect('ALLIES')}
+        </>
+      ) : flags.isSystemMod ? (
+        <>
+          <input
+            type="text"
+            list="secret-seal-substats"
+            value={eff.effect_text || ''}
+            onChange={(e) => {
+              const label = e.target.value;
+              const code = label.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_|_$/g, '');
+              onChange({ ...eff, effect_text: label, field_stat: code || 'SYSTEM_STAT' });
+            }}
+            placeholder="e.g. Max Barriers, Max Spirit Power"
+            className="flex-grow min-w-[165px] bg-[#101013] border border-[#6E4D82] rounded p-1.5 outline-none text-xs text-[#E6C78A] font-semibold"
+          />
+          <datalist id="secret-seal-substats">
+            <option value="Max Barriers" />
+            <option value="Max Spirit Power" />
+            <option value="Max HP" />
+          </datalist>
+          <select
+            value={eff.direction || 'DOWN'}
+            onChange={(e) => handleFieldChange('direction', e.target.value)}
+            className="w-[90px] flex-shrink-0 bg-[#101013] border border-[#453E36] rounded p-1.5 outline-none text-xs text-center text-[#E08B96] font-bold"
+          >
+            <option value="DOWN">DOWN</option>
+            <option value="UP">UP</option>
+          </select>
+          <div className="flex items-center gap-1 w-[75px] flex-shrink-0">
+            <span className="text-[10px] text-[#9E917A]">Val:</span>
+            <input
+              type="number"
+              step="any"
+              value={eff.value ?? 3}
+              onChange={(e) => handleFieldChange('value', parseFloat(e.target.value) || 0)}
+              className="w-full bg-[#101013] border border-[#453E36] rounded p-1 text-xs text-center font-bold text-[#EDE6D6] outline-none"
+            />
+          </div>
+          {renderTargetSelect('ALLIES')}
+        </>
+      ) : flags.isScaling ? (
+        <>
+          <input
+            type="text"
+            list="scaling-stat-options"
+            value={eff.field_stat || 'DMG (%)'}
+            onChange={(e) => handleFieldChange('field_stat', e.target.value)}
+            placeholder="Stat (e.g. DMG (%))"
+            className="w-[125px] flex-shrink-0 bg-[#101013] border border-[#6E5836] rounded p-1.5 outline-none text-xs text-[#E6C78A] font-bold"
+          />
+          <datalist id="scaling-stat-options">
+            {SCALING_STAT_OPTIONS.map((st) => <option key={st} value={st} />)}
+          </datalist>
+          <div className="flex items-center gap-1 bg-[#101013] border border-[#453E36] rounded px-1.5 py-1 flex-shrink-0">
+            <span className="text-[10px] text-[#9E917A]">Base:</span>
+            <input
+              type="number"
+              step="any"
+              value={eff.base_value ?? 0}
+              onChange={(e) => handleFieldChange('base_value', parseFloat(e.target.value) || 0)}
+              className="w-10 bg-transparent text-xs text-center font-bold text-[#EDE6D6] outline-none"
+            />
+          </div>
+          <div className="flex items-center gap-1 bg-[#101013] border border-[#3B664E] rounded px-1.5 py-1 flex-shrink-0">
+            <span className="text-[10px] text-[#84C7A0] font-bold">+Step:</span>
+            <input
+              type="number"
+              step="any"
+              value={eff.value ?? 5}
+              onChange={(e) => handleFieldChange('value', parseFloat(e.target.value) || 0)}
+              className="w-11 bg-transparent text-xs text-center font-bold text-[#A5E0BE] outline-none"
+            />
+          </div>
+          <input
+            type="text"
+            value={eff.effect_text || ''}
+            onChange={(e) => handleFieldChange('effect_text', e.target.value)}
+            placeholder="per front guard / per Yukkuri..."
+            className="w-[130px] flex-shrink-0 bg-[#101013] border border-[#453E36] rounded p-1.5 outline-none text-xs text-[#DFD5C0]"
+          />
+          {renderTargetSelect('ALLIES', 'w-[90px]')}
+        </>
+      ) : flags.isAntiphase ? (
+        <>
+          <div className="flex items-center gap-1 bg-[#101013] p-1 rounded border border-[#783E46] flex-shrink-0">
+            <span className="text-[10px] text-[#E08B96] font-bold">Enemies:</span>
             <select
               value={eff.field_stat || 'Yang ATK'}
               onChange={(e) => handleFieldChange('field_stat', e.target.value)}
-              className="bg-[#18181c] border border-gray-700 rounded px-1 py-0.5 text-xs text-rose-300 font-bold outline-none"
+              className="bg-[#18181C] border border-[#3B3630] rounded px-1 py-0.5 text-xs text-[#F0A8B1] font-bold outline-none"
             >
-              {STAT_OPTIONS.map((st) => (
-                <option key={st} value={st}>
-                  {st}
-                </option>
-              ))}
+              {SYNC_STAT_OPTIONS.map((st) => <option key={st} value={st}>{st}</option>)}
             </select>
             <input
               type="text"
               inputMode="decimal"
               value={eff.base_value ?? -50}
-              onChange={(e) => handleSignedNumberInput('base_value', e.target.value)}
-              onBlur={() => normalizeSignedNumberBlur('base_value')}
-              className="w-10 bg-[#18181c] border border-gray-700 rounded px-1 py-0.5 text-xs text-center font-bold text-rose-300 outline-none"
-              title="% Debuff Enemies (VD: -50)"
+              onChange={(e) => handleSignedInput('base_value', e.target.value)}
+              onBlur={() => handleFieldChange('base_value', parseFloat(eff.base_value) || 0)}
+              className="w-10 bg-[#18181C] border border-[#3B3630] rounded px-1 py-0.5 text-xs text-center font-bold text-[#F0A8B1] outline-none"
             />
-            <span className="text-[10px] text-rose-400">%</span>
+            <span className="text-[10px] text-[#E08B96]">%</span>
           </div>
-
-          <div className="flex items-center gap-1 bg-[#0f0f12] p-1 rounded border border-cyan-800 flex-shrink-0">
-            <span className="text-[10px] text-cyan-400 font-bold">Allies:</span>
+          <div className="flex items-center gap-1 bg-[#101013] p-1 rounded border border-[#436D7D] flex-shrink-0">
+            <span className="text-[10px] text-[#8EC5DB] font-bold">Allies:</span>
             <select
               value={eff.sync_from_stat || ''}
               onChange={(e) => handleFieldChange('sync_from_stat', e.target.value)}
-              className="bg-[#18181c] border border-gray-700 rounded px-1 py-0.5 text-xs text-amber-300 font-bold outline-none"
+              className="bg-[#18181C] border border-[#3B3630] rounded px-1 py-0.5 text-xs text-[#E6C78A] font-bold outline-none"
             >
-              <option value="">-- Từ --</option>
-              {STAT_OPTIONS.map((st) => (
-                <option key={st} value={st}>
-                  {st}
-                </option>
-              ))}
+              <option value="">From</option>
+              {SYNC_STAT_OPTIONS.map((st) => <option key={st} value={st}>{st}</option>)}
             </select>
-            <span className="text-[10px] text-cyan-400 font-bold">➜</span>
+            <span className="text-[10px] text-[#9E917A] font-bold">to</span>
             <select
               value={eff.sync_to_stat || ''}
               onChange={(e) => handleFieldChange('sync_to_stat', e.target.value)}
-              className="bg-[#18181c] border border-gray-700 rounded px-1 py-0.5 text-xs text-amber-300 font-bold outline-none"
+              className="bg-[#18181C] border border-[#3B3630] rounded px-1 py-0.5 text-xs text-[#E6C78A] font-bold outline-none"
             >
-              <option value="">-- Đến --</option>
-              {STAT_OPTIONS.map((st) => (
-                <option key={st} value={st}>
-                  {st}
-                </option>
-              ))}
+              <option value="">To</option>
+              {SYNC_STAT_OPTIONS.map((st) => <option key={st} value={st}>{st}</option>)}
             </select>
             <input
               type="number"
-              value={eff.value !== undefined ? eff.value : 50}
+              value={eff.value ?? 50}
               onChange={(e) => handleFieldChange('value', parseFloat(e.target.value) || 0)}
-              className="w-11 bg-[#18181c] border border-gray-700 rounded px-1 py-0.5 text-xs text-center font-bold text-emerald-300 outline-none"
-              title="% Sync Allies (VD: +50)"
+              className="w-11 bg-[#18181C] border border-[#3B3630] rounded px-1 py-0.5 text-xs text-center font-bold text-[#A5E0BE] outline-none"
             />
-            <span className="text-[10px] text-emerald-400">%</span>
+            <span className="text-[10px] text-[#84C7A0]">%</span>
           </div>
         </>
       ) : (
-        /* NHÁNH 3: HIỆU ỨNG THƯỜNG & STAT SYNC */
         <>
-          {(isSync || eff.effect_text?.toLowerCase().includes('sync')) && (
-            <div className="flex items-center gap-1 bg-[#0f0f12] p-1 rounded border border-cyan-800 flex-shrink-0">
-              <span className="text-[10px] text-cyan-400 font-semibold">Từ:</span>
+          {(flags.isSync || eff.effect_text?.toLowerCase().includes('sync')) && (
+            <div className="flex items-center gap-1 bg-[#101013] p-1 rounded border border-[#436D7D] flex-shrink-0">
+              <span className="text-[10px] text-[#8EC5DB] font-semibold">From:</span>
               <select
                 value={eff.sync_from_stat || eff.from_stat || ''}
                 onChange={(e) => handleFieldChange('sync_from_stat', e.target.value)}
-                className="bg-[#18181c] border border-gray-700 rounded px-1 py-0.5 text-xs text-amber-300 font-bold outline-none cursor-pointer"
+                className="bg-[#18181C] border border-[#3B3630] rounded px-1 py-0.5 text-xs text-[#E6C78A] font-bold outline-none"
               >
-                <option value="">-- Stat 1 --</option>
-                {STAT_OPTIONS.map((st) => (
-                  <option key={st} value={st}>
-                    {st}
-                  </option>
-                ))}
+                <option value="">Stat 1</option>
+                {SYNC_STAT_OPTIONS.map((st) => <option key={st} value={st}>{st}</option>)}
               </select>
-
-              <span className="text-[10px] text-cyan-400 font-bold">➜</span>
-
+              <span className="text-[10px] text-[#9E917A] font-bold">to</span>
               <select
                 value={eff.sync_to_stat || eff.to_stat || ''}
                 onChange={(e) => handleFieldChange('sync_to_stat', e.target.value)}
-                className="bg-[#18181c] border border-gray-700 rounded px-1 py-0.5 text-xs text-amber-300 font-bold outline-none cursor-pointer"
+                className="bg-[#18181C] border border-[#3B3630] rounded px-1 py-0.5 text-xs text-[#E6C78A] font-bold outline-none"
               >
-                <option value="">-- Stat 2 --</option>
-                {STAT_OPTIONS.map((st) => (
-                  <option key={st} value={st}>
-                    {st}
-                  </option>
-                ))}
+                <option value="">Stat 2</option>
+                {SYNC_STAT_OPTIONS.map((st) => <option key={st} value={st}>{st}</option>)}
               </select>
             </div>
           )}
 
-          {!isSync && (
+          {!flags.isSync && !flags.isNoValue && !flags.isSpellCdDelay && (
             <select
               value={eff.direction || 'UP'}
               onChange={(e) => handleFieldChange('direction', e.target.value)}
-              className="w-[90px] flex-shrink-0 bg-[#0f0f12] border border-gray-600 rounded p-1.5 outline-none text-xs text-center text-green-400 font-bold"
+              className="w-[82px] flex-shrink-0 bg-[#101013] border border-[#453E36] rounded p-1.5 outline-none text-xs text-center text-[#84C7A0] font-bold"
             >
-              <option value="UP">Tăng (UP)</option>
-              <option value="DOWN">Giảm (DW)</option>
+              <option value="UP">UP</option>
+              <option value="DOWN">DOWN</option>
             </select>
           )}
 
-          <div className="flex items-center gap-1 w-[75px] flex-shrink-0">
-            <span className="text-[10px] text-gray-400">{isSync ? '%:' : 'Trị số:'}</span>
-            <input
-              type="number"
-              value={eff.value !== undefined ? eff.value : 1}
-              onChange={(e) => handleFieldChange('value', parseFloat(e.target.value) || 0)}
-              className="w-full bg-[#0f0f12] border border-gray-600 rounded p-1 text-xs text-center font-bold text-white outline-none focus:border-green-500"
-            />
-          </div>
-
-          <select
-            value={eff.target || 'SELF'}
-            onChange={(e) => handleFieldChange('target', e.target.value)}
-            className="w-[100px] flex-shrink-0 bg-[#0f0f12] border border-gray-600 rounded p-1.5 outline-none text-xs text-center text-gray-300"
-          >
-            <option value="SELF">Bản thân</option>
-            <option value="TARGET">Mục tiêu</option>
-            <option value="ALLIES">Toàn Đội</option>
-            <option value="ENEMIES">Toàn Địch</option>
-          </select>
+          {!flags.isNoValue && (
+            <div className="flex items-center gap-1 w-[75px] flex-shrink-0">
+              <span className="text-[10px] text-[#9E917A]">
+                {flags.isSync ? '%:' : flags.isSpellCdDelay ? 'CD:' : 'Val:'}
+              </span>
+              <input
+                type="number"
+                step="any"
+                value={eff.value ?? 1}
+                onChange={(e) => handleFieldChange('value', parseFloat(e.target.value) || 0)}
+                className="w-full bg-[#101013] border border-[#453E36] rounded p-1 text-xs text-center font-bold text-[#EDE6D6] outline-none focus:border-[#C8A464]"
+              />
+            </div>
+          )}
+          {renderTargetSelect('SELF')}
         </>
       )}
 
       {/* TURN & INFINITE */}
       <div className="flex items-center gap-1 flex-shrink-0">
         <div className="flex items-center gap-1 w-[70px]">
-          <span className="text-[10px] text-gray-400">Turn:</span>
+          <span className="text-[10px] text-[#9E917A]">Turn:</span>
           <input
             type="number"
             disabled={Boolean(eff.is_infinite)}
-            value={eff.is_infinite ? 0 : eff.duration !== undefined ? eff.duration : 3}
+            value={eff.is_infinite ? 0 : (eff.duration ?? 3)}
             onChange={(e) => handleFieldChange('duration', parseInt(e.target.value, 10) || 0)}
             className={`w-full border rounded p-1 text-xs text-center font-bold outline-none ${
               eff.is_infinite
-                ? 'bg-gray-800 border-gray-700 text-gray-500 cursor-not-allowed'
-                : 'bg-[#0f0f12] border-gray-600 text-white focus:border-green-500'
+                ? 'bg-[#1D1B18] border-[#332E29] text-[#6E655B] cursor-not-allowed'
+                : 'bg-[#101013] border-[#453E36] text-[#EDE6D6] focus:border-[#C8A464]'
             }`}
           />
         </div>
-
         <button
           type="button"
           onClick={() => {
             const nextVal = eff.is_infinite ? 0 : 1;
-            const nextDuration = nextVal === 1 ? 0 : eff.duration || 3;
+            const nextDuration = nextVal === 1 ? 0 : (eff.duration || 3);
             onChange({
               ...eff,
               is_infinite: nextVal,
@@ -421,25 +545,33 @@ const EffectRowItem = ({
               is_recurring: calcRecurring(eff.effect_code, nextDuration, nextVal),
             });
           }}
-          className={`px-1.5 py-1 rounded text-xs font-bold transition-all border ${
+          className={`px-2 py-1 rounded text-[11px] font-bold transition-all border ${
             eff.is_infinite
-              ? 'bg-purple-900/80 border-purple-500 text-purple-200 shadow-sm shadow-purple-500/50'
-              : 'bg-[#0f0f12] border-gray-700 text-gray-500 hover:text-gray-300'
+              ? 'bg-[#2E2538] border-[#7E5FA1] text-[#DFC8F7]'
+              : 'bg-[#101013] border-[#383430] text-[#7A7267] hover:text-[#DFD5C0]'
           }`}
-          title="Bật/Tắt Hiệu ứng Vĩnh viễn (Infinite)"
         >
-          ∞
+          INF
         </button>
       </div>
 
-      {isField && isSkill && onAddBreak && (
+      {flags.isSecretSeal && isSkill && onAddSystemMod && (
+        <button
+          type="button"
+          onClick={onAddSystemMod}
+          className="flex-shrink-0 bg-[#281E30] hover:bg-[#382A42] text-[#D4BEE6] border border-[#5E4673] px-2 py-1 rounded text-xs font-bold whitespace-nowrap"
+        >
+          Add Sub
+        </button>
+      )}
+
+      {(flags.isField || flags.isSecretSeal) && isSkill && onAddBreak && (
         <button
           type="button"
           onClick={onAddBreak}
-          className="flex-shrink-0 bg-amber-900/50 hover:bg-amber-700 text-amber-200 border border-amber-600/70 px-2 py-1 rounded transition-colors text-xs font-bold whitespace-nowrap"
-          title="Thêm hiệu ứng khi Field vỡ (Break)"
+          className="flex-shrink-0 bg-[#2B2216] hover:bg-[#3B2E1E] text-[#E6C78A] border border-[#6E5836] px-2 py-1 rounded text-xs font-bold whitespace-nowrap"
         >
-          + Break
+          Add Break
         </button>
       )}
 
@@ -447,10 +579,10 @@ const EffectRowItem = ({
         <button
           type="button"
           onClick={onRemove}
-          className="flex-shrink-0 bg-red-900/40 hover:bg-red-600 text-red-300 hover:text-white px-2 py-1 rounded transition-colors text-xs font-bold"
-          title="Xóa hiệu ứng này"
+          aria-label="Remove Effect"
+          className="flex-shrink-0 w-7 h-7 flex items-center justify-center bg-[#2B1717] hover:bg-[#472222] text-[#E08B96] hover:text-white border border-[#633232] rounded text-xs font-bold"
         >
-          ✕
+          X
         </button>
       )}
     </div>

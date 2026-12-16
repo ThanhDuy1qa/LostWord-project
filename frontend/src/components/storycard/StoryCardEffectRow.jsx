@@ -1,8 +1,9 @@
 import React, { memo, useMemo } from 'react';
-
+import FriendSelectInput from "../FriendSelectInput";
 const StoryCardEffectRow = memo(({ 
   eff, 
   effectDict = [], 
+  friendList = [],
   hasAnyCharLock, 
   activeLockedChar, 
   onChange, 
@@ -69,7 +70,7 @@ const StoryCardEffectRow = memo(({
   };
 
   return (
-    <div key={rowKey} className="flex flex-wrap lg:flex-nowrap gap-2 items-center justify-between bg-[#25252d] p-2.5 rounded border border-gray-600 relative overflow-hidden group">
+    <div key={rowKey} className="flex flex-wrap lg:flex-nowrap gap-2 items-center justify-between bg-[#25252d] p-2.5 rounded border border-gray-600 relative group">
       {/* ICON */}
       <div className="w-8 h-8 flex-shrink-0 bg-gray-800 rounded flex items-center justify-center border border-gray-600 overflow-hidden">
         {iconSrc ? (
@@ -122,7 +123,7 @@ const StoryCardEffectRow = memo(({
           className="w-[110px] flex-shrink-0 bg-blue-900/30 border border-blue-500 rounded p-1.5 outline-none text-xs text-center text-blue-300 placeholder-blue-700 focus:bg-[#0f0f12]" 
         />
       ) : (
-        <div className="flex items-center gap-1 flex-shrink-0">
+        <div className="flex items-center gap-1.5 flex-shrink-0">
           <select 
             value={isCharLocked ? 'CHAR' : (eff.role_lock || 'ALL')} 
             onChange={(e) => {
@@ -164,12 +165,13 @@ const StoryCardEffectRow = memo(({
           </select>
 
           {isCharLocked && (
-            <input 
-              type="text" 
-              placeholder="Tên NV (VD: L80 Parsee)" 
-              value={eff.character_lock || ''} 
-              onChange={(e) => onChange('character_lock', e.target.value)} 
-              className="w-[120px] bg-purple-900/40 border border-purple-500 rounded p-1.5 outline-none text-xs text-center text-purple-200 placeholder-purple-500 focus:bg-[#0f0f12] font-semibold" 
+            <FriendSelectInput
+              value={eff.character_lock || ''}
+              friendList={friendList}
+              onSelect={(val) => onChange('character_lock', String(val))}
+              onClear={() => onChange('character_lock', '')}
+              placeholder="-- Chọn nhân vật --"
+              accentColor="amber"
             />
           )}
         </div>

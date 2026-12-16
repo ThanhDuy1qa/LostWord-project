@@ -16,6 +16,7 @@ import StoryCardDetail from './pages/StoryCardDetail';
 
 import EditCharacter from './pages/EditCharacter';     
 import EditFriendDetail from './pages/EditFriendDetail'; 
+import FriendDetail from './pages/FriendDetail';
 
 function App() {
   return (
@@ -31,6 +32,8 @@ function App() {
             
             <Route path="/characters" element={<FriendList />} />
             <Route path="/storycards" element={<StoryCardList />} />
+            <Route path="/friend/:universe/:nameSlug" element={<FriendDetail />} />
+            <Route path="/friend/:id" element={<FriendDetail />} />
             
             {/* Admin Routes */}
             <Route path="/admin" element={<AdminDashboard />} /> 

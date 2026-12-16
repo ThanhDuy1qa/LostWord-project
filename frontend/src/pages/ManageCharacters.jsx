@@ -1,101 +1,157 @@
-import { memo } from 'react';
+import { memo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { getCharacterImageUrl, getRoleIconUrl } from '../utils/characterUtils';
+import { getFriendDisplayUrl, getRoleIconUrl, getRebirthIconUrl } from '../utils/imageUtils';
 import { useManageCharacters } from '../hooks/useManageCharacters';
+import FriendSelectInput from '../components/FriendSelectInput';
 
-// 🌟 Tách Hàng nhân vật thành Component riêng bọc React.memo để chống re-render thừa
+const REBIRTH_ICON_URL = getRebirthIconUrl();
+
+const formatCleanMessage = (msg = '') => {
+  return String(msg).replace(/^[^\w\s]+\s*/, '').trim();
+};
+
+const isCharacterRebirth = (char) => {
+  if (!char) return false;
+  return (
+    Number(char.is_rebirth) === 1 ||
+    char.is_rebirth === true ||
+    /\(rebirth\)|\brebirth\b/i.test(String(char.name || ''))
+  );
+};
+
 const CharacterRow = memo(({ char, onDelete, onOrderChange, onOrderBlur }) => {
   const isMissingImg = !char.image_url || char.image_url.trim() === '';
   const isMissingDetails = !char.has_details;
+  const isRebirth = isCharacterRebirth(char);
 
   return (
-    <tr className="hover:bg-[#202028] transition-colors [content-visibility:auto]">
-      <td className="p-4 text-center text-gray-400 font-mono">{char.friend_id}</td>
-      <td className="p-4 text-center">
-        <div className="w-12 h-12 mx-auto bg-black rounded overflow-hidden border border-gray-600">
-          <img 
-            src={getCharacterImageUrl(char.universe, char.image_url)} 
-            alt={char.name} 
-            loading="lazy"
-            decoding="async"
-            className="w-full h-full object-cover"
-            onError={(e) => {
-              e.target.onerror = null;
-              e.target.src = 'https://via.placeholder.com/48?text=Err'; 
-            }}
-          />
-        </div>
+    <tr className="hover:bg-[#1C1A17] transition-colors [content-visibility:auto]">
+      <td className="p-3.5 text-center text-[#9E917A] font-sans tabular-nums text-xs">
+        #{char.friend_id}
       </td>
-      <td className="p-4 font-bold">{char.name}</td>
-      <td className="p-4 text-[#c09641] font-mono tracking-wider">
-        {char.universe || <span className="text-red-400 italic">N/A</span>}
-      </td>
-      <td className="p-4">
-        <div className="flex items-center gap-2">
-          {char.role && (
+
+      <td className="p-3.5 text-center">
+        <div className="relative w-12 h-12 mx-auto">
+          <div className="w-full h-full bg-[#0D0C0B] rounded-lg overflow-hidden border border-[#453C31]">
             <img
-              src={getRoleIconUrl(char.role)}
-              alt={char.role}
-              className="w-6 h-6 object-contain"
+              src={getFriendDisplayUrl(char.image_url, char.universe, char.name)}
+              alt={char.name}
+              loading="lazy"
+              decoding="async"
+              className="w-full h-full object-cover"
+              onError={(e) => {
+                e.target.onerror = null;
+                e.target.src = 'https://via.placeholder.com/48?text=Err';
+              }}
+            />
+          </div>
+
+          {isRebirth && (
+            <img
+              src={REBIRTH_ICON_URL}
+              alt="Rebirth"
+              title="Rebirth Version"
+              className="w-5 h-5 object-contain absolute -bottom-1.5 -right-1.5 drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)] pointer-events-none"
               onError={(e) => {
                 e.currentTarget.style.display = 'none';
               }}
             />
           )}
-          <span className="text-sm text-gray-300">{char.role || 'N/A'}</span>
         </div>
       </td>
 
-      <td className="p-4 text-xs">
+      <td className="p-3.5 font-serif font-semibold text-[#EDE6D6]">
+        <div className="flex items-center gap-2">
+          <span>{char.name}</span>
+          {isRebirth && (
+            <span
+              title="Rebirth Version"
+              className="inline-flex items-center gap-1 bg-[#221926] text-[#E6C78A] border border-[#593D63] text-[10px] font-sans font-semibold px-1.5 py-0.5 rounded shrink-0"
+            >
+              <img
+                src={REBIRTH_ICON_URL}
+                alt="Rebirth"
+                className="w-3.5 h-3.5 object-contain"
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
+              />
+              Rebirth
+            </span>
+          )}
+        </div>
+      </td>
+
+      <td className="p-3.5 text-[#C8A464] font-sans font-semibold tracking-wide text-sm">
+        {char.universe || <span className="text-[#D4756A] italic font-normal">N/A</span>}
+      </td>
+
+      <td className="p-3.5">
+        <div className="flex items-center gap-2">
+          {char.role && (
+            <img
+              src={getRoleIconUrl(char.role)}
+              alt={char.role}
+              className="w-6 h-6 object-contain shrink-0"
+              onError={(e) => {
+                e.currentTarget.style.display = 'none';
+              }}
+            />
+          )}
+          <span className="text-sm text-[#DFD5C0]">{char.role || 'N/A'}</span>
+        </div>
+      </td>
+
+      <td className="p-3.5 text-xs">
         {isMissingImg ? (
-          <span className="bg-red-900/60 text-red-300 border border-red-700 px-2 py-1 rounded font-bold inline-block">
-            📷 Thiếu Ảnh
+          <span className="bg-[#291716] text-[#D4756A] border border-[#592E2B] px-2.5 py-1 rounded font-medium inline-block">
+            Missing Image
           </span>
         ) : isMissingDetails ? (
-          <span className="bg-purple-900/60 text-purple-300 border border-purple-700 px-2 py-1 rounded font-bold inline-block">
-            📜 Chưa có Chi tiết
+          <span className="bg-[#261E14] text-[#D4AF6A] border border-[#5C492E] px-2.5 py-1 rounded font-medium inline-block">
+            Missing Details
           </span>
         ) : (
-          <span className="bg-green-900/40 text-green-400 border border-green-800 px-2 py-1 rounded font-bold inline-block">
-            ✓ Đầy Đủ
+          <span className="bg-[#16241B] text-[#78B88C] border border-[#2C4A36] px-2.5 py-1 rounded font-medium inline-block">
+            Complete
           </span>
         )}
       </td>
-      
-      <td className="p-4 text-center">
-        <input 
+
+      <td className="p-3.5 text-center">
+        <input
           type="number"
           value={char.sort_order ?? 999}
           onChange={(e) => onOrderChange(char.friend_id, parseInt(e.target.value, 10))}
           onBlur={(e) => onOrderBlur(char.friend_id, parseInt(e.target.value, 10))}
-          className="w-16 bg-[#0f0f12] border border-gray-600 text-center rounded p-1 focus:border-[#419ec0] outline-none text-yellow-500 font-mono"
+          className="w-16 bg-[#0D0C0B] border border-[#453C31] focus:border-[#C8A464] text-center rounded p-1.5 outline-none text-[#E6C78A] font-sans tabular-nums text-xs transition-colors"
         />
       </td>
 
-      <td className="p-4 text-center">
+      <td className="p-3.5 text-center">
         <div className="flex justify-center gap-1.5">
-          <Link 
+          <Link
             to={`/edit-character/${char.friend_id}`}
-            className="bg-[#419ec0] hover:bg-[#2c728c] text-white px-2.5 py-1.5 rounded text-xs transition-colors whitespace-nowrap"
-            title="Chỉnh sửa thông tin cơ bản"
+            className="bg-[#211E1A] hover:bg-[#2E2923] text-[#DFD5C0] border border-[#453C31] px-2.5 py-1.5 rounded text-xs font-medium transition-colors whitespace-nowrap"
+            title="Edit Basic Information"
           >
-            ✏️ Sửa NV
+            Edit Info
           </Link>
 
-          <Link 
+          <Link
             to={`/edit-friend-detail/${char.friend_id}`}
-            className="bg-purple-600 hover:bg-purple-800 text-white px-2.5 py-1.5 rounded text-xs transition-colors whitespace-nowrap font-bold shadow-md"
-            title="Chỉnh sửa Stats, Skill, Spellcards"
+            className="bg-[#292217] hover:bg-[#382E1F] text-[#E6C78A] border border-[#6E5836] px-2.5 py-1.5 rounded text-xs font-semibold transition-colors whitespace-nowrap"
+            title="Edit Stats, Skills, and Spell Cards"
           >
-            📜 Sửa Chi Tiết
+            Edit Details
           </Link>
 
-          <button 
+          <button
             type="button"
             onClick={() => onDelete(char.friend_id, char.name)}
-            className="bg-red-600 hover:bg-red-800 text-white px-2 py-1.5 rounded text-xs transition-colors"
+            className="bg-[#291716] hover:bg-[#3B201E] text-[#D4756A] border border-[#592E2B] px-2.5 py-1.5 rounded text-xs font-medium transition-colors"
           >
-            Xóa
+            Delete
           </button>
         </div>
       </td>
@@ -105,76 +161,202 @@ const CharacterRow = memo(({ char, onDelete, onOrderChange, onOrderBlur }) => {
 
 const ManageCharacters = () => {
   const {
-    searchTerm, setSearchTerm,
-    filterStatus, setFilterStatus,
-    loading, message, filteredCharacters,
-    handleDelete, handleOrderChangeLocal, handleOrderBlur
+    searchTerm,
+    setSearchTerm,
+    filterStatus,
+    setFilterStatus,
+    missingRebirthFilter,
+    setMissingRebirthFilter,
+    loading,
+    message,
+    filteredCharacters,
+    missingInDbCharacters = [],
+    handleDelete,
+    handleOrderChangeLocal,
+    handleOrderBlur,
   } = useManageCharacters();
 
-  if (loading) return <div className="min-h-screen bg-[#0f0f12] text-white flex justify-center items-center">Đang tải dữ liệu...</div>;
+  const [showMissingList, setShowMissingList] = useState(false);
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-[#0D0C0B] text-[#E6DEC8] flex justify-center items-center font-serif font-semibold">
+        Loading characters...
+      </div>
+    );
+  }
+
+  const isSuccessMsg =
+    message.includes('✅') ||
+    message.toLowerCase().includes('success') ||
+    message.toLowerCase().includes('thành công');
 
   return (
-    <div className="min-h-screen bg-[#0f0f12] text-white p-5 sm:p-8">
-      <div className="max-w-7xl mx-auto">
-        
-        <div className="flex justify-between items-center mb-8">
-          <h2 className="text-3xl font-bold text-[#419ec0] font-serif">
-            ❖ Quản Lý Nhân Vật ❖
-          </h2>
-          <Link to="/admin" className="bg-gray-800 hover:bg-gray-700 border border-gray-600 text-white py-2 px-4 rounded transition-colors">
-            ⬅ Quay lại Dashboard
-          </Link>
+    <div className="min-h-screen bg-[#0D0C0B] text-[#EDE6D6] p-5 sm:p-8">
+      <div className="max-w-7xl mx-auto space-y-6">
+
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-4 border-b border-[#2E2821]">
+          <div>
+            <h2 className="text-2xl sm:text-3xl font-bold text-[#E6C78A] font-serif tracking-wide">
+              Character Management
+            </h2>
+            <p className="text-xs text-[#9E917A] font-sans tabular-nums mt-1">
+              Total: {filteredCharacters.length} characters
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setShowMissingList((prev) => !prev)}
+              className="bg-[#261E14] hover:bg-[#33281B] text-[#E6C78A] border border-[#6E5836] py-2 px-3.5 rounded-lg text-xs font-semibold transition-colors"
+            >
+              Thiếu trong DB: {missingInDbCharacters.length}
+            </button>
+
+            <Link
+              to="/admin"
+              className="bg-[#1C1A17] hover:bg-[#26221D] border border-[#453C31] text-[#DFD5C0] py-2 px-4 rounded-lg text-sm font-medium transition-colors"
+            >
+              Back to Dashboard
+            </Link>
+          </div>
         </div>
 
-        {message && (
-          <div className={`mb-6 p-3 rounded text-center font-bold ${message.includes('✅') ? 'bg-green-900/50 text-green-400 border border-green-700' : 'bg-red-900/50 text-red-400 border border-red-700'}`}>
-            {message}
+        {/* Danh sách nhân vật có trong JSON nhưng chưa có trong DB */}
+        {showMissingList && (
+          <div className="bg-[#141210] border border-[#5C492E] rounded-xl p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <h3 className="text-sm font-serif font-bold text-[#E6C78A]">
+                Nhân vật có trong JSON nhưng chưa có trong Database ({missingInDbCharacters.length})
+              </h3>
+
+              <div className="flex items-center gap-2">
+                <div className="inline-flex rounded-lg bg-[#0D0C0B] p-0.5 border border-[#332C24]">
+                  {[
+                    { id: 'ALL', label: 'Tất cả' },
+                    { id: 'NORMAL', label: 'Không Rebirth' },
+                    { id: 'REBIRTH', label: 'Chỉ Rebirth' },
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setMissingRebirthFilter(tab.id)}
+                      className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                        missingRebirthFilter === tab.id
+                          ? 'bg-[#292217] text-[#E6C78A] border border-[#6E5836]'
+                          : 'text-[#9E917A] hover:text-[#EDE6D6]'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowMissingList(false)}
+                  className="text-xs text-[#9E917A] hover:text-[#EDE6D6] ml-2"
+                >
+                  Đóng
+                </button>
+              </div>
+            </div>
+
+            {missingInDbCharacters.length > 0 ? (
+              <div className="flex flex-wrap gap-2 max-h-60 overflow-y-auto">
+                {missingInDbCharacters.map((item) => (
+                  <span
+                    key={item.key}
+                    className={`inline-flex items-center gap-1.5 border rounded-md px-2.5 py-1 text-xs ${
+                      item.isRebirth
+                        ? 'bg-[#211824] border-[#4A3252]'
+                        : 'bg-[#1C1A17] border-[#332C24]'
+                    }`}
+                  >
+                    {item.isRebirth && (
+                      <img
+                        src={REBIRTH_ICON_URL}
+                        alt="Rebirth"
+                        className="w-4 h-4 object-contain shrink-0"
+                        onError={(e) => {
+                          e.currentTarget.style.display = 'none';
+                        }}
+                      />
+                    )}
+                    <strong className="text-[#C8A464]">[{item.universe}]</strong>
+                    <span className="text-[#EDE6D6]">{item.name}</span>
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-[#9E917A] italic">
+                Không có nhân vật nào thiếu trong mục này.
+              </p>
+            )}
           </div>
         )}
 
-        {/* THANH TÌM KIẾM VÀ DROPDOWN LỌC */}
-        <div className="mb-6 flex flex-col sm:flex-row gap-4 bg-[#1a1a20] p-4 rounded-xl border border-gray-700 shadow-lg">
-          <input
-            type="text"
-            placeholder="Tìm theo Tên hoặc Vũ trụ (VD: B3 Toyohime)..."
+        {/* Status Notification */}
+        {message && (
+          <div
+            className={`p-3 rounded-lg text-center text-sm font-medium border ${
+              isSuccessMsg
+                ? 'bg-[#16241B] text-[#78B88C] border-[#2C4A36]'
+                : 'bg-[#291716] text-[#D4756A] border-[#592E2B]'
+            }`}
+          >
+            {formatCleanMessage(message)}
+          </div>
+        )}
+
+        {/* Search, Filter & Add Bar */}
+        <div className="flex flex-col sm:flex-row gap-3 bg-[#141210] p-4 rounded-xl border border-[#3B332A] shadow-lg">
+          <FriendSelectInput
+            enableDropdown={false}
             value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="flex-grow bg-[#0f0f12] border border-gray-600 rounded p-2.5 focus:border-[#419ec0] outline-none transition-colors text-white"
+            onChange={setSearchTerm}
+            placeholder="Search by Name or Universe (e.g., B3 Toyohime)..."
+            className="flex-grow"
           />
 
           <select
             value={filterStatus}
             onChange={(e) => setFilterStatus(e.target.value)}
-            className="bg-[#0f0f12] border border-gray-600 text-amber-400 font-semibold rounded p-2.5 outline-none cursor-pointer focus:border-[#419ec0]"
+            className="bg-[#1C1A17] border border-[#453C31] focus:border-[#C8A464] text-[#DFD5C0] text-sm font-medium rounded-lg px-3.5 py-2 outline-none cursor-pointer"
           >
-            <option value="ALL">📋 Tất cả nhân vật</option>
-            <option value="NO_DETAILS">📜 Chưa có chi tiết (Stats/Skill)</option>
-            <option value="MISSING_IMAGE">🖼️ Thiếu hình ảnh</option>
-            <option value="INCOMPLETE">⚠️ Bị thiếu bất kỳ thông tin nào</option>
+            <option value="ALL">All Characters</option>
+            <option value="NO_DETAILS">Missing Details (Stats/Skills)</option>
+            <option value="MISSING_IMAGE">Missing Image</option>
+            <option value="INCOMPLETE">Incomplete Data</option>
           </select>
 
-          <Link to="/add-character" className="bg-[#c09641] hover:bg-[#a67d30] text-black font-bold py-2.5 px-6 rounded transition-colors whitespace-nowrap text-center">
-            + Thêm Mới
+          <Link
+            to="/add-character"
+            className="bg-[#C8A464] hover:bg-[#D9B675] text-[#0D0C0B] font-serif font-bold text-sm py-2 px-5 rounded-lg transition-colors whitespace-nowrap text-center flex items-center justify-center"
+          >
+            Add Character
           </Link>
         </div>
 
-        {/* BẢNG QUẢN LÝ */}
-        <div className="bg-[#1a1a20] rounded-xl border border-gray-700 overflow-hidden shadow-2xl">
+        {/* Management Table */}
+        <div className="bg-[#141210] rounded-xl border border-[#3B332A] overflow-hidden shadow-xl">
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="bg-[#25252d] border-b border-gray-600 text-gray-300 text-sm">
-                  <th className="p-4 w-16 text-center">ID</th>
-                  <th className="p-4 w-24 text-center">Ảnh</th>
-                  <th className="p-4">Tên Nhân Vật</th>
-                  <th className="p-4 w-28">Vũ Trụ</th>
-                  <th className="p-4 w-28">Vai Trò</th>
-                  <th className="p-4 w-36">Trạng Thái</th>
-                  <th className="p-4 w-20 text-center">Thứ Tự</th>
-                  <th className="p-4 w-52 text-center">Hành Động</th>
+                <tr className="bg-[#1C1A17] border-b border-[#332C24] text-[#B5A58A] font-serif uppercase tracking-wider text-xs">
+                  <th className="p-3.5 w-16 text-center">ID</th>
+                  <th className="p-3.5 w-24 text-center">Avatar</th>
+                  <th className="p-3.5">Character Name</th>
+                  <th className="p-3.5 w-28">Universe</th>
+                  <th className="p-3.5 w-32">Role</th>
+                  <th className="p-3.5 w-36">Status</th>
+                  <th className="p-3.5 w-24 text-center">Order</th>
+                  <th className="p-3.5 w-56 text-center">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-700/50">
+              <tbody className="divide-y divide-[#2B251E]">
                 {filteredCharacters.length > 0 ? (
                   filteredCharacters.map((char) => (
                     <CharacterRow
@@ -187,8 +369,8 @@ const ManageCharacters = () => {
                   ))
                 ) : (
                   <tr>
-                    <td colSpan="8" className="p-8 text-center text-gray-400">
-                      Không tìm thấy nhân vật nào khớp với bộ lọc.
+                    <td colSpan="8" className="p-8 text-center text-[#9E917A] font-serif text-sm">
+                      No characters found matching the current filter.
                     </td>
                   </tr>
                 )}

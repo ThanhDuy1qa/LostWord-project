@@ -1,80 +1,25 @@
 import React, { memo, useMemo } from 'react';
+import {
+  DAMAGE_TYPES,
+  ELEMENTS,
+  BULLET_TYPES,
+  ELEMENT_STYLES,
+  getPCostColumnStyle,
+} from '../constants/friendDetailConfig';
+import { resolveBulletIconUrl } from '../utils/friendDetailHelpers';
+import { toCloudImageUrl, getBulletIconUrl } from '../utils/imageUtils';
 
-const DAMAGE_TYPES = ['YIN', 'YANG'];
-const ELEMENTS = ['NO_ELEMENT', 'SUN', 'MOON', 'FIRE', 'WATER', 'WOOD', 'METAL', 'EARTH', 'STAR'];
-const BULLET_TYPES = [
-  'NORMAL', 'LASER', 'RICE', 'BOUND', 'LIGHT', 'HEAVY', 
-  'SHARP', 'LIQUID', 'ENERGY', 'BODY', 'OFUDA', 'MISSILE', 'SLASH'
-];
-
-const ELEMENT_STYLES = {
-  NO_ELEMENT: {
-    bg: 'bg-[#2b2e36]',
-    border: 'border-slate-400',
-    text: 'text-slate-100',
-    badge: 'bg-slate-200 text-slate-900 font-bold border-slate-300',
-    inputBg: 'bg-[#1d1f25] border-slate-400 text-slate-100',
-  },
-  SUN: {
-    bg: 'bg-[#3d3814]',
-    border: 'border-yellow-300',
-    text: 'text-yellow-200',
-    badge: 'bg-yellow-300 text-yellow-950 font-extrabold border-yellow-200',
-    inputBg: 'bg-[#28250d] border-yellow-400/80 text-yellow-100',
-  },
-  MOON: {
-    bg: 'bg-[#2d1645]',
-    border: 'border-purple-400',
-    text: 'text-purple-200',
-    badge: 'bg-purple-500 text-white font-bold border-purple-300',
-    inputBg: 'bg-[#1e0e2e] border-purple-400/80 text-purple-100',
-  },
-  FIRE: {
-    bg: 'bg-[#401212]',
-    border: 'border-red-500',
-    text: 'text-red-200',
-    badge: 'bg-red-600 text-white font-bold border-red-400',
-    inputBg: 'bg-[#2b0c0c] border-red-400/80 text-red-100',
-  },
-  WATER: {
-    bg: 'bg-[#122842]',
-    border: 'border-blue-400',
-    text: 'text-blue-200',
-    badge: 'bg-blue-600 text-white font-bold border-blue-300',
-    inputBg: 'bg-[#0c1a2b] border-blue-400/80 text-blue-100',
-  },
-  WOOD: {
-    bg: 'bg-[#133b19]',
-    border: 'border-green-400',
-    text: 'text-green-200',
-    badge: 'bg-green-600 text-white font-bold border-green-300',
-    inputBg: 'bg-[#0d2610] border-green-400/80 text-green-100',
-  },
-  METAL: {
-    bg: 'bg-[#47340c]',
-    border: 'border-amber-400',
-    text: 'text-amber-200',
-    badge: 'bg-amber-500 text-amber-950 font-extrabold border-amber-300',
-    inputBg: 'bg-[#2e2208] border-amber-400/80 text-amber-100',
-  },
-  EARTH: {
-    bg: 'bg-[#26150b]',
-    border: 'border-[#8c4e24]',
-    text: 'text-amber-100',
-    badge: 'bg-[#5c3114] text-amber-100 font-bold border-[#8c4b20]',
-    inputBg: 'bg-[#190e07] border-[#7d441e] text-amber-100',
-  },
-  STAR: {
-    bg: 'bg-[#3b2b20]',
-    border: 'border-[#a87a5a]',
-    text: 'text-orange-100',
-    badge: 'bg-[#7a563e] text-amber-50 font-bold border-[#b08261]',
-    inputBg: 'bg-[#281d15] border-[#8a6348] text-orange-100',
-  },
-};
-
-const SpellCardBulletsForm = ({ bullet, bIndex, onChange }) => {
+const SpellCardBulletsForm = ({ bullet, bIndex, effectDict = [], effectMap, onChange }) => {
   if (!bullet) return null;
+
+  const resolvedMap = useMemo(() => {
+    if (effectMap instanceof Map) return effectMap;
+    const map = new Map();
+    for (const item of effectDict) {
+      if (item?.effect_code) map.set(String(item.effect_code).toUpperCase(), item);
+    }
+    return map;
+  }, [effectMap, effectDict]);
 
   const handleChange = (field, value) => {
     onChange({
@@ -82,14 +27,12 @@ const SpellCardBulletsForm = ({ bullet, bIndex, onChange }) => {
       [field]: value,
       ...(field === 'damage_type' ? { damageType: value } : {}),
       ...(field === 'bullet_type' ? { type: value } : {}),
-      ...(field === 'element' ? { element_type: value, element_code: value } : {})
+      ...(field === 'element' ? { element_type: value, element_code: value } : {}),
     });
   };
 
   const currentDamageType = useMemo(() => {
-    const raw = (bullet.damage_type || bullet.damageType || 'YANG')
-      .toString()
-      .toUpperCase();
+    const raw = (bullet.damage_type || bullet.damageType || 'YANG').toString().toUpperCase();
     return raw.includes('YIN') ? 'YIN' : 'YANG';
   }, [bullet.damage_type, bullet.damageType]);
 
@@ -101,143 +44,272 @@ const SpellCardBulletsForm = ({ bullet, bIndex, onChange }) => {
   }, [bullet.element, bullet.element_code, bullet.element_type]);
 
   const currentBulletType = useMemo(() => {
-    return (bullet.bullet_type || bullet.type || 'NORMAL')
-      .toString()
-      .toUpperCase();
+    return (bullet.bullet_type || bullet.type || 'NORMAL').toString().toUpperCase();
   }, [bullet.bullet_type, bullet.type]);
 
+  const bulletIconUrl = useMemo(() => {
+    const helperUrl = resolveBulletIconUrl(currentBulletType, resolvedMap);
+    return helperUrl ? toCloudImageUrl(helperUrl) : getBulletIconUrl(currentBulletType);
+  }, [currentBulletType, resolvedMap]);
+
   const elemStyle = ELEMENT_STYLES[currentElement] || ELEMENT_STYLES.NO_ELEMENT;
+  const isYin = currentDamageType === 'YIN';
+  const pCostVal = bullet.p_cost ?? 0;
 
   return (
-    <div className={`p-4 rounded-xl border-2 transition-all ${elemStyle.bg} ${elemStyle.border} flex flex-col gap-3 shadow-lg`}>
-      
-      {/* HEADER LINE ĐẠN, BADGE YIN/YANG & BADGE NGUYÊN TỐ */}
-      <div className="flex items-center justify-between border-b border-white/20 pb-2">
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className={`text-xs font-bold ${elemStyle.text}`}>Line Đạn {bIndex + 1}</span>
-          <span
-            className={`text-[10px] font-extrabold px-2 py-0.5 rounded border uppercase tracking-wider ${
-              currentDamageType === 'YIN'
-                ? 'bg-indigo-600 text-white border-indigo-300'
-                : 'bg-rose-600 text-white border-rose-300'
+    <div
+      style={{
+        backgroundColor: elemStyle.bgHex,
+        borderColor: elemStyle.borderHex,
+      }}
+      className="rounded-l-[48px] rounded-r-md border-2 shadow-lg overflow-hidden flex items-stretch transition-colors"
+    >
+      {/* CỘT 1 (BÊN TRÁI CÙNG, CAO NGANG CẢ 1 BULLET LINE): HÌNH BULLET LỚN */}
+      <div
+        title={`Bullet Type: ${currentBulletType}`}
+        className="w-24 sm:w-28 self-stretch bg-black/20 border-r border-black/25 flex flex-col items-center justify-center p-2 shrink-0 select-none"
+      >
+        <div className="w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-2xl bg-[#14161B]/80 border-2 border-white/75 shadow-[0_3px_10px_rgba(0,0,0,0.45)] flex items-center justify-center p-1.5 overflow-hidden">
+          <img
+            key={bulletIconUrl}
+            src={bulletIconUrl}
+            alt={currentBulletType}
+            className="w-full h-full object-contain drop-shadow-[0_2px_3px_rgba(0,0,0,0.85)]"
+            onLoad={(e) => {
+              e.currentTarget.style.display = '';
+            }}
+            onError={(e) => {
+              const fallbackCloud = getBulletIconUrl(currentBulletType);
+              if (e.currentTarget.src !== fallbackCloud && !e.currentTarget.dataset.retried) {
+                e.currentTarget.dataset.retried = '1';
+                e.currentTarget.src = fallbackCloud;
+              } else if (e.currentTarget.src.endsWith('.webp')) {
+                e.currentTarget.src = e.currentTarget.src.replace(/\.webp$/i, '.png');
+              } else {
+                e.currentTarget.style.display = 'none';
+              }
+            }}
+          />
+        </div>
+        <span
+          className={`mt-1 text-[10px] font-black tracking-wider uppercase truncate max-w-full ${
+            elemStyle.isLightBg ? 'text-[#1E2024]' : 'text-white/95'
+          }`}
+        >
+          {currentBulletType}
+        </span>
+      </div>
+
+      {/* CỘT 2 (Ở GIỮA): YIN/YANG + VIÊN THUỐC PWR / ACC / CRI + HÀNG INPUT */}
+      <div className="flex-1 p-3 flex flex-col justify-center gap-2.5 min-w-0">
+        
+        {/* HÀNG TRÊN */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          
+          {/* NÚT CHUYỂN ĐỔI YIN / YANG */}
+          <button
+            type="button"
+            onClick={() => handleChange('damage_type', isYin ? 'YANG' : 'YIN')}
+            title="Click to switch Yin / Yang"
+            className={`w-12 h-11 rounded-2xl flex flex-col items-center justify-center shrink-0 transition-transform active:scale-95 cursor-pointer select-none ${
+              isYin
+                ? 'bg-[#111215] text-white border-2 border-white ring-2 ring-black/60 shadow-[0_0_10px_rgba(255,255,255,0.45)]'
+                : 'bg-white text-[#111215] border-2 border-[#2B2F36] ring-2 ring-white/70 shadow-[0_2px_8px_rgba(0,0,0,0.35)]'
             }`}
           >
-            {currentDamageType === 'YIN' ? '☯ YIN' : '☀ YANG'}
-          </span>
-          <span className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded border uppercase tracking-wider ${elemStyle.badge}`}>
-            {currentElement}
-          </span>
+            <span className="text-[11px] font-black tracking-wider leading-none">
+              {isYin ? 'YIN' : 'YANG'}
+            </span>
+            <span
+              className={`mt-1 w-5 h-1 rounded-full ${
+                isYin ? 'bg-white' : 'bg-[#111215]'
+              }`}
+            />
+          </button>
+
+          {/* 3 VIÊN THUỐC CHỈ SỐ: PWR | ACC | CRI */}
+          <div className="flex flex-wrap items-center gap-2">
+            {/* PWR PILL */}
+            <div className="inline-flex items-center rounded-full overflow-hidden border border-[#2C3E4C] shadow-sm bg-[#FAF6EC]">
+              <span className="bg-[#3B596E] text-white text-[11px] font-extrabold px-2.5 py-1 tracking-wide">
+                PWR
+              </span>
+              <input
+                type="number"
+                step="any"
+                value={bullet.power ?? 0}
+                onChange={(e) => handleChange('power', parseFloat(e.target.value) || 0)}
+                className="w-14 bg-[#FAF6EC] text-[#1D3547] font-extrabold text-xs text-center py-1 px-1 outline-none"
+              />
+            </div>
+
+            {/* ACC PILL */}
+            <div className="inline-flex items-center rounded-full overflow-hidden border border-[#2C3E4C] shadow-sm bg-[#FAF6EC]">
+              <span className="bg-[#3B596E] text-white text-[11px] font-extrabold px-2.5 py-1 tracking-wide">
+                ACC
+              </span>
+              <div className="flex items-center bg-[#FAF6EC] pr-1.5">
+                <input
+                  type="number"
+                  value={bullet.accuracy ?? 80}
+                  onChange={(e) => handleChange('accuracy', parseFloat(e.target.value) || 0)}
+                  className="w-10 bg-transparent text-[#1D3547] font-extrabold text-xs text-right py-1 outline-none"
+                />
+                <span className="text-[#1D3547] font-extrabold text-[11px]">%</span>
+              </div>
+            </div>
+
+            {/* CRI PILL */}
+            <div className="inline-flex items-center rounded-full overflow-hidden border border-[#2C3E4C] shadow-sm bg-[#FAF6EC]">
+              <span className="bg-[#3B596E] text-white text-[11px] font-extrabold px-2.5 py-1 tracking-wide">
+                CRI
+              </span>
+              <div className="flex items-center bg-[#FAF6EC] pr-1.5">
+                <input
+                  type="number"
+                  value={bullet.crit_rate ?? bullet.crit ?? 0}
+                  onChange={(e) => handleChange('crit', parseFloat(e.target.value) || 0)}
+                  className="w-9 bg-transparent text-[#1D3547] font-extrabold text-xs text-right py-1 outline-none"
+                />
+                <span className="text-[#1D3547] font-extrabold text-[11px]">%</span>
+              </div>
+            </div>
+          </div>
+
+          {/* NHÃN LINE & ELEMENT */}
+          <div className="flex items-center gap-1.5 ml-auto">
+            <span
+              className={`text-[11px] font-extrabold px-2 py-0.5 rounded-full border ${elemStyle.badgeClass}`}
+            >
+              Line {bIndex + 1} · {currentElement.replace('_', ' ')}
+            </span>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="text-[11px] text-gray-200 font-semibold">P Cost:</span>
+        {/* HÀNG DƯỚI: CHỌN DAMAGE TYPE, ELEMENT, BULLET TYPE & KILLERS */}
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-1.5 border-t border-black/20">
+          <div className="sm:col-span-2">
+            <label
+              className={`block text-[10px] font-extrabold mb-0.5 uppercase ${
+                elemStyle.isLightBg ? 'text-[#1E2024]' : 'text-white/90'
+              }`}
+            >
+              Type
+            </label>
+            <select
+              value={currentDamageType}
+              onChange={(e) => handleChange('damage_type', e.target.value)}
+              className={`w-full rounded px-2 py-1 text-xs font-extrabold border outline-none cursor-pointer ${
+                isYin
+                  ? 'bg-[#111215] text-white border-white/80'
+                  : 'bg-white text-[#111215] border-[#2B2F36]'
+              }`}
+            >
+              {DAMAGE_TYPES.map((dt) => (
+                <option key={dt} value={dt} className="bg-[#18181C] text-white font-bold">
+                  {dt}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="sm:col-span-3">
+            <label
+              className={`block text-[10px] font-extrabold mb-0.5 uppercase ${
+                elemStyle.isLightBg ? 'text-[#1E2024]' : 'text-white/90'
+              }`}
+            >
+              Element
+            </label>
+            <select
+              value={ELEMENTS.includes(currentElement) ? currentElement : 'NO_ELEMENT'}
+              onChange={(e) => handleChange('element', e.target.value)}
+              className="w-full bg-[#16181D]/90 text-white border border-white/30 rounded px-2 py-1 text-xs font-bold outline-none cursor-pointer"
+            >
+              {ELEMENTS.map((elem) => (
+                <option key={elem} value={elem} className="bg-[#18181C] text-white font-semibold">
+                  {elem.replace('_', ' ')}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="sm:col-span-3">
+            <label
+              className={`block text-[10px] font-extrabold mb-0.5 uppercase ${
+                elemStyle.isLightBg ? 'text-[#1E2024]' : 'text-white/90'
+              }`}
+            >
+              Bullet
+            </label>
+            <select
+              value={BULLET_TYPES.includes(currentBulletType) ? currentBulletType : 'NORMAL'}
+              onChange={(e) => handleChange('bullet_type', e.target.value)}
+              className="w-full bg-[#16181D]/90 text-white border border-white/30 rounded px-2 py-1 text-xs font-bold outline-none cursor-pointer"
+            >
+              {BULLET_TYPES.map((bt) => (
+                <option key={bt} value={bt} className="bg-[#18181C] text-white">
+                  {bt}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="sm:col-span-4">
+            <label
+              className={`block text-[10px] font-extrabold mb-0.5 uppercase ${
+                elemStyle.isLightBg ? 'text-[#1E2024]' : 'text-white/90'
+              }`}
+            >
+              Killers
+            </label>
+            <input
+              type="text"
+              value={typeof bullet.killers === 'string' ? bullet.killers : (bullet.killers || []).join(', ')}
+              onChange={(e) => handleChange('killers', e.target.value)}
+              placeholder="e.g. Human, Youkai, Spirit"
+              className="w-full bg-[#16181D]/90 text-white placeholder-white/45 border border-white/30 rounded px-2 py-1 text-xs outline-none"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* CỘT 3 (BÊN PHẢI CÙNG, CAO NGANG CẢ 1 BULLET LINE): COUNT & P COST */}
+      <div className="flex items-stretch shrink-0 border-l-2 border-black/40">
+        <div className="w-14 bg-white text-[#111215] flex flex-col items-center justify-center px-1 border-r border-black/30">
+          <span className="text-[9px] font-bold text-neutral-500 uppercase leading-none mb-0.5">
+            Count
+          </span>
+          <div className="flex items-center justify-center font-serif font-extrabold text-sm">
+            <span>x</span>
+            <input
+              type="number"
+              min="1"
+              value={bullet.bullet_count ?? bullet.count ?? 1}
+              onChange={(e) => handleChange('count', parseInt(e.target.value, 10) || 1)}
+              className="w-7 bg-transparent text-center font-extrabold text-sm text-[#111215] outline-none"
+            />
+          </div>
+        </div>
+
+        <div
+          className={`w-10 flex flex-col items-center justify-center px-1 transition-colors ${getPCostColumnStyle(
+            pCostVal
+          )}`}
+        >
+          <span className="text-[9px] font-extrabold uppercase opacity-80 leading-none mb-0.5">
+            P
+          </span>
           <input
             type="number"
-            value={bullet.p_cost ?? 0}
+            min="0"
+            max="3"
+            value={pCostVal}
             onChange={(e) => handleChange('p_cost', parseInt(e.target.value, 10) || 0)}
-            className={`w-12 border font-bold text-center rounded text-xs p-1 outline-none ${elemStyle.inputBg}`}
+            title="Spirit Power Cost (0 - 3)"
+            className="w-7 bg-transparent text-center font-extrabold text-sm outline-none"
           />
         </div>
-      </div>
-
-      {/* CHỌN LOẠI ST (YIN/YANG), NGUYÊN TỐ VÀ LOẠI ĐẠN */}
-      <div className="grid grid-cols-3 gap-3">
-        <div>
-          <label className="block text-[10px] text-gray-200 font-bold mb-1">Loại ST (Yin/Yang)</label>
-          <select
-            value={currentDamageType}
-            onChange={(e) => handleChange('damage_type', e.target.value)}
-            className={`w-full border rounded px-2 py-1.5 text-xs font-extrabold outline-none ${elemStyle.inputBg}`}
-          >
-            {DAMAGE_TYPES.map(dt => (
-              <option key={dt} value={dt} className="bg-[#18181c] text-white font-bold">
-                {dt === 'YIN' ? 'YIN (Âm)' : 'YANG (Dương)'}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <label className="block text-[10px] text-gray-200 font-bold mb-1">Nguyên Tố</label>
-          <select
-            value={ELEMENTS.includes(currentElement) ? currentElement : 'NO_ELEMENT'}
-            onChange={(e) => handleChange('element', e.target.value)}
-            className={`w-full border rounded px-2 py-1.5 text-xs font-bold transition-all outline-none ${elemStyle.inputBg}`}
-          >
-            {ELEMENTS.map(elem => (
-              <option key={elem} value={elem} className="bg-[#18181c] text-white font-semibold">
-                {elem}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <label className="block text-[10px] text-gray-200 font-bold mb-1">Loại Đạn</label>
-          <select
-            value={BULLET_TYPES.includes(currentBulletType) ? currentBulletType : 'NORMAL'}
-            onChange={(e) => handleChange('bullet_type', e.target.value)}
-            className={`w-full border rounded px-2 py-1.5 text-xs font-bold outline-none ${elemStyle.inputBg}`}
-          >
-            {BULLET_TYPES.map(bt => (
-              <option key={bt} value={bt} className="bg-[#18181c] text-white">
-                {bt}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      {/* THÔNG SỐ ĐẠN */}
-      <div className="grid grid-cols-4 gap-2">
-        <div>
-          <label className="block text-[10px] text-gray-200 font-semibold">Power</label>
-          <input
-            type="number"
-            value={bullet.power ?? 0}
-            onChange={(e) => handleChange('power', parseFloat(e.target.value) || 0)}
-            className={`w-full border text-center rounded p-1 text-xs font-bold outline-none ${elemStyle.inputBg}`}
-          />
-        </div>
-        <div>
-          <label className="block text-[10px] text-gray-200 font-semibold">Acc (%)</label>
-          <input
-            type="number"
-            value={bullet.accuracy ?? 80}
-            onChange={(e) => handleChange('accuracy', parseFloat(e.target.value) || 0)}
-            className={`w-full border text-center rounded p-1 text-xs font-bold outline-none ${elemStyle.inputBg}`}
-          />
-        </div>
-        <div>
-          <label className="block text-[10px] text-gray-200 font-semibold">Crit (%)</label>
-          <input
-            type="number"
-            value={bullet.crit_rate ?? bullet.crit ?? 0}
-            onChange={(e) => handleChange('crit', parseFloat(e.target.value) || 0)}
-            className={`w-full border text-center rounded p-1 text-xs font-bold outline-none ${elemStyle.inputBg}`}
-          />
-        </div>
-        <div>
-          <label className="block text-[10px] text-gray-200 font-semibold">Số Lượng</label>
-          <input
-            type="number"
-            value={bullet.bullet_count ?? bullet.count ?? 1}
-            onChange={(e) => handleChange('count', parseInt(e.target.value, 10) || 1)}
-            className={`w-full border text-center rounded p-1 text-xs font-bold outline-none ${elemStyle.inputBg}`}
-          />
-        </div>
-      </div>
-
-      {/* KILLERS */}
-      <div>
-        <label className="block text-[10px] text-gray-200 font-semibold mb-1">Đặc Sát (Killers)</label>
-        <input
-          type="text"
-          value={typeof bullet.killers === 'string' ? bullet.killers : (bullet.killers || []).join(', ')}
-          onChange={(e) => handleChange('killers', e.target.value)}
-          placeholder="VD: Human, Youkai, Spirit..."
-          className={`w-full border rounded px-2 py-1 text-xs outline-none ${elemStyle.inputBg}`}
-        />
       </div>
     </div>
   );

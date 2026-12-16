@@ -1,73 +1,76 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import { API_BASE_URL } from '../config/api';
+import { friendService } from '../services/friendService';
+import { useFriendList } from './useFriendList';
+import { buildFriendImageUrl, getFriendDisplayUrl } from '../utils/imageUtils';
 
 export const useEditCharacter = () => {
   const { id } = useParams();
   const navigate = useNavigate();
-  
+
   const [formData, setFormData] = useState({
     name: '', rarity_code: '', universe: '', role: '', image_url: ''
   });
   const [message, setMessage] = useState('');
-  const [loading, setLoading] = useState(true);
-  
+  const [loadingRarities, setLoadingRarities] = useState(true);
+
   const [rarityList, setRarityList] = useState([]);
-  const [allFriendsList, setAllFriendsList] = useState([]);
+  const { friendList: allFriendsList, setFriendList: setAllFriendsList, loading: loadingFriends } = useFriendList();
   const [currentIndex, setCurrentIndex] = useState(-1);
-  const [l1Names, setL1Names] = useState([]); 
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [originalImageUrl, setOriginalImageUrl] = useState('');
-  const [saveAction, setSaveAction] = useState('next'); 
+  const [saveAction, setSaveAction] = useState('next');
 
-  // 🌟 Phase 1: Lấy danh sách dùng chung 1 lần duy nhất khi mount
+  // Lấy danh sách độ hiếm (danh sách nhân vật đã dùng chung cache từ useFriendList)
   useEffect(() => {
     const controller = new AbortController();
 
-    const fetchInitData = async () => {
+    const fetchRarities = async () => {
       try {
-        const [friendsRes, rarityRes] = await Promise.all([
-          axios.get(`${API_BASE_URL}/friends`, { signal: controller.signal }),
-          axios.get(`${API_BASE_URL}/friends/rarities`, { signal: controller.signal })
-        ]);
-
-        const allFriends = friendsRes.data || [];
-        setAllFriendsList(allFriends);
-        setRarityList(rarityRes.data || []);
-
-        const l1Chars = allFriends.filter(f => f.universe === 'L1').map(f => f.name);
-        setL1Names([...new Set(l1Chars)]);
+        const rarities = await friendService.getRarities(controller.signal);
+        setRarityList(rarities || []);
       } catch (error) {
         if (!axios.isCancel(error)) {
           setMessage('❌ Lỗi kết nối đến máy chủ.');
         }
       } finally {
-        setLoading(false);
+        setLoadingRarities(false);
       }
     };
 
-    fetchInitData();
+    fetchRarities();
     return () => controller.abort();
   }, []);
 
-  // 🌟 Phase 2: Cập nhật Form khi `id` hoặc `allFriendsList` thay đổi (Không fetch lại API)
+  const l1Names = useMemo(() => {
+    const l1Chars = allFriendsList.filter((f) => f.universe === 'L1').map((f) => f.name);
+    return [...new Set(l1Chars)];
+  }, [allFriendsList]);
+
+  // Đổ dữ liệu vào form & tự động chuẩn hóa đường dẫn ảnh cũ
   useEffect(() => {
     if (allFriendsList.length === 0) return;
 
-    const index = allFriendsList.findIndex(f => String(f.friend_id) === String(id));
+    const index = allFriendsList.findIndex((f) => String(f.friend_id) === String(id));
     setCurrentIndex(index);
 
     if (index !== -1) {
       const charToEdit = allFriendsList[index];
+      const normalizedImage = getFriendDisplayUrl(
+        charToEdit.image_url,
+        charToEdit.universe,
+        charToEdit.name
+      );
+
       setFormData({
         name: charToEdit.name || '',
         rarity_code: charToEdit.rarity_code || '',
         universe: charToEdit.universe || '',
         role: charToEdit.role || '',
-        image_url: charToEdit.image_url || ''
+        image_url: normalizedImage
       });
-      setOriginalImageUrl(charToEdit.image_url || '');
+      setOriginalImageUrl(normalizedImage);
     } else {
       setMessage('❌ Không tìm thấy nhân vật.');
     }
@@ -75,8 +78,8 @@ export const useEditCharacter = () => {
 
   const handleNavigate = useCallback((direction) => {
     setMessage('');
-    if (currentIndex === -1) return; 
-    
+    if (currentIndex === -1) return;
+
     if (direction === 'prev' && currentIndex > 0) {
       navigate(`/edit-character/${allFriendsList[currentIndex - 1].friend_id}`);
     } else if (direction === 'next' && currentIndex < allFriendsList.length - 1) {
@@ -87,18 +90,10 @@ export const useEditCharacter = () => {
   const handleChange = useCallback((e) => {
     const { name, value } = e.target;
 
-    setFormData(prev => {
+    setFormData((prev) => {
       const updated = { ...prev, [name]: value };
-
       if (name === 'name' || name === 'universe') {
-        const cleanName = (name === 'name' ? value : prev.name).trim().replace(/\s+/g, '_');
-        const cleanUniverse = (name === 'universe' ? value : prev.universe).trim().replace(/\s+/g, '_');
-
-        if (cleanName && cleanUniverse) {
-          updated.image_url = `/image/friend/${cleanName}_${cleanUniverse}`;
-        } else if (cleanName) {
-          updated.image_url = `/image/friend/${cleanName}`;
-        }
+        updated.image_url = buildFriendImageUrl(updated.name, updated.universe);
       }
       return updated;
     });
@@ -107,25 +102,24 @@ export const useEditCharacter = () => {
   }, []);
 
   const handleSelectName = useCallback((selectedName) => {
-    setFormData(prev => {
-      const cleanName = selectedName.trim().replace(/\s+/g, '_');
-      const cleanUniverse = prev.universe ? prev.universe.trim().replace(/\s+/g, '_') : '';
-      const newImageUrl = cleanUniverse ? `/image/friend/${cleanName}_${cleanUniverse}` : `/image/friend/${cleanName}`;
-
-      return {
-        ...prev,
-        name: selectedName,
-        image_url: newImageUrl
-      };
-    });
+    setFormData((prev) => ({
+      ...prev,
+      name: selectedName,
+      image_url: buildFriendImageUrl(selectedName, prev.universe)
+    }));
     setShowSuggestions(false);
   }, []);
 
   const handleSubmit = useCallback(async (e) => {
     e.preventDefault();
     try {
-      await axios.put(`${API_BASE_URL}/friends/${id}`, formData);
-      setOriginalImageUrl(formData.image_url); 
+      await friendService.updateBasic(id, formData);
+      setOriginalImageUrl(formData.image_url);
+
+      // Cập nhật lại cache chung
+      setAllFriendsList((prev) =>
+        prev.map((f) => (String(f.friend_id) === String(id) ? { ...f, ...formData } : f))
+      );
 
       if (saveAction === 'next') {
         setMessage('✅ Lưu thành công! Đang qua nhân vật kế tiếp...');
@@ -145,17 +139,31 @@ export const useEditCharacter = () => {
     } catch (error) {
       setMessage('❌ Có lỗi xảy ra khi lưu.');
     }
-  }, [id, formData, saveAction, currentIndex, allFriendsList, navigate]);
+  }, [id, formData, saveAction, currentIndex, allFriendsList, navigate, setAllFriendsList]);
 
   const filteredNames = useMemo(() => {
     if (!formData.name.trim()) return [];
     const term = formData.name.toLowerCase();
-    return l1Names.filter(name => name.toLowerCase().includes(term));
+    return l1Names.filter((name) => name.toLowerCase().includes(term));
   }, [l1Names, formData.name]);
 
   return {
-    formData, message, loading, currentIndex, allFriendsList, showSuggestions,
-    originalImageUrl, saveAction, filteredNames, rarityList,
-    setSaveAction, setShowSuggestions, handleNavigate, handleChange, handleSelectName, handleSubmit, navigate
+    formData,
+    message,
+    loading: loadingFriends || loadingRarities,
+    currentIndex,
+    allFriendsList,
+    showSuggestions,
+    originalImageUrl,
+    saveAction,
+    filteredNames,
+    rarityList,
+    setSaveAction,
+    setShowSuggestions,
+    handleNavigate,
+    handleChange,
+    handleSelectName,
+    handleSubmit,
+    navigate
   };
 };

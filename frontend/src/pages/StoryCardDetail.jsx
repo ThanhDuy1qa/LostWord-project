@@ -1,27 +1,17 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useStoryCardDetail } from '../hooks/useStoryCardDetail';
-import { getRoleIconUrl } from '../utils/characterUtils';
+import { resolveFriendMeta } from '../utils/friendParsers';
+import {
+  toCloudImageUrl,
+  getFriendDisplayUrl,
+  getStoryCardImageUrl,
+  getRoleIconUrl,
+  getDirectionIconUrl,
+  getStoryCardTypeIconUrl,
+} from '../utils/imageUtils';
 import RarityStars from '../components/RarityStars';
-
-// 🌟 Tối ưu tra cứu ảnh O(1)
-const charImageMap = Object.keys(
-  import.meta.glob('/public/image/character/**/*.(png|jpg|jpeg|webp)', { eager: true })
-).reduce((acc, pathKey) => {
-  const cleanPath = pathKey.replace(/^\/public/, '');
-  const normalizedKey = cleanPath.replace('/image/character/', '').toLowerCase();
-  acc[normalizedKey] = cleanPath;
-  return acc;
-}, {});
-
-const dirImageMap = Object.keys(
-  import.meta.glob('/public/image/direction/**/*.(png|jpg|jpeg|webp)', { eager: true })
-).reduce((acc, pathKey) => {
-  const cleanPath = pathKey.replace(/^\/public/, '');
-  const fileName = cleanPath.split('/').pop().split('.')[0].toLowerCase();
-  acc[fileName] = cleanPath;
-  return acc;
-}, {});
+import RecommendedFriendsForCard from '../components/storycard/RecommendedFriendsForCard';
 
 const STAT_LABEL_MAP = {
   'hp': 'HP',
@@ -38,20 +28,69 @@ const formatStatLabel = (label = '') => {
   return STAT_LABEL_MAP[key] || label;
 };
 
-const getCharacterLockImage = (charLockStr) => {
-  if (!charLockStr) return null;
-  const match = charLockStr.trim().match(/^([A-Za-z0-9]+)\s+(.+)$/);
-  if (!match) return null;
-
-  const searchKey = `${match[1]}/${match[2]}`.toLowerCase();
-  const matchedKey = Object.keys(charImageMap).find(k => k.includes(searchKey));
-  return matchedKey ? charImageMap[matchedKey] : null;
+const buildFriendImageUrl = (friend) => {
+  if (!friend) return null;
+  return getFriendDisplayUrl(
+    friend.image_url,
+    friend.universe || friend.code,
+    friend.name
+  );
 };
 
-const getDirectionImage = (dir = '') => {
-  if (!dir) return null;
-  const cleanDir = dir.trim().toLowerCase();
-  return dirImageMap[cleanDir] || `/image/direction/${dir}.png`;
+const getCharacterLockInfo = (eff, friendsList = []) => {
+  if (!eff) return null;
+
+  const isCharLock =
+    String(eff.role_lock || '').trim().toUpperCase() === 'CHAR' ||
+    (eff.character_lock !== undefined &&
+      eff.character_lock !== null &&
+      String(eff.character_lock).trim() !== '' &&
+      String(eff.character_lock) !== '0');
+
+  if (!isCharLock) return null;
+
+  const rawKey = String(eff.character_lock ?? eff.locked_friend_id ?? eff.friend_id ?? '').trim();
+  if (!rawKey) return null;
+  const lowerKey = rawKey.toLowerCase();
+
+  if (Array.isArray(friendsList) && friendsList.length > 0) {
+    for (const f of friendsList) {
+      const meta = resolveFriendMeta(f);
+      if (!meta) continue;
+
+      const candidates = [
+        meta.id !== null && meta.id !== undefined ? String(meta.id).toLowerCase() : '',
+        meta.name_id ? String(meta.name_id).toLowerCase() : '',
+        meta.name ? String(meta.name).trim().toLowerCase() : '',
+        meta.universe && meta.name
+          ? `${String(meta.universe).toLowerCase()} ${String(meta.name).toLowerCase()}`
+          : '',
+      ].filter(Boolean);
+
+      if (candidates.includes(lowerKey)) {
+        const displayLabel = meta.universe
+          ? `[${meta.universe}] ${meta.name}`
+          : meta.name;
+        return {
+          imageUrl: meta.avatarUrl || buildFriendImageUrl(f),
+          friend: { ...f, friend_id: meta.id ?? f.friend_id ?? f.id },
+          label: displayLabel,
+        };
+      }
+    }
+  }
+
+  // Fallback nếu chuỗi có dạng "L1 Reimu Hakurei"
+  const match = rawKey.match(/^([A-Za-z0-9<>#&%+=-]+)\s+(.+)$/);
+  if (match) {
+    return {
+      imageUrl: getFriendDisplayUrl('', match[1], match[2]),
+      friend: null,
+      label: `[${match[1]}] ${match[2]}`,
+    };
+  }
+
+  return { imageUrl: null, friend: null, label: rawKey };
 };
 
 const getEffectIconPath = (eff) => {
@@ -63,11 +102,11 @@ const getEffectIconPath = (eff) => {
 
   if (!rawUrl) return null;
 
-  rawUrl = rawUrl.replace(/^\/?public/, '');
-  if (!rawUrl.startsWith('/') && !rawUrl.startsWith('http')) {
-    rawUrl = `/${rawUrl}`;
+  rawUrl = String(rawUrl).trim().replace(/^\/?public/, '');
+  if (!/\.(webp|png|jpg|jpeg)$/i.test(rawUrl)) {
+    rawUrl = `${rawUrl}.webp`;
   }
-  return rawUrl.endsWith('.webp') ? rawUrl : `${rawUrl}.webp`;
+  return toCloudImageUrl(rawUrl);
 };
 
 const getFormattedEffectName = (eff) => {
@@ -114,7 +153,42 @@ const getEffectUnit = (code = '', name = '', category = '') => {
 };
 
 const StoryCardDetail = () => {
-  const { card, stats, effects, loading } = useStoryCardDetail();
+  const {
+    card,
+    stats,
+    effects,
+    friends,
+    loading,
+    bestUsers,
+    bestUsersLoading,
+    spellCategory,
+    setSpellCategory,
+    optMode,
+    setOptMode,
+    friendSearch,
+    setFriendSearch,
+  } = useStoryCardDetail();
+
+  const [isImageModalOpen, setIsImageModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (!isImageModalOpen) {
+      return;
+    }
+
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setIsImageModalOpen(false);
+      }
+    };
+
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = '';
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isImageModalOpen]);
 
   if (loading) {
     return (
@@ -131,6 +205,8 @@ const StoryCardDetail = () => {
       </div>
     );
   }
+
+  const cardDisplayImage = card.display_image_url || getStoryCardImageUrl(card.image_url);
 
   const normalStatsList = [
     { label: 'HP', val: stats?.data?.hp },
@@ -185,6 +261,33 @@ const StoryCardDetail = () => {
 
   const isLuckCard = luckPairs.length > 0;
 
+  const renderCardArtwork = () => (
+    <button
+      type="button"
+      onClick={() => setIsImageModalOpen(true)}
+      title="Click to view full artwork"
+      className="group relative w-full aspect-[3/2] bg-[#1C1A17] rounded-lg border border-[#594B38] hover:border-[#C8A464] p-1 overflow-hidden shadow-lg cursor-zoom-in transition-colors focus:outline-none focus:ring-2 focus:ring-[#C8A464]"
+    >
+      <img 
+        src={cardDisplayImage} 
+        alt={card.name} 
+        loading="lazy"
+        decoding="async"
+        className="w-full h-full object-cover rounded group-hover:scale-[1.03] transition-transform duration-300" 
+        onError={(e) => {
+          e.target.onerror = null;
+          e.target.src = "https://via.placeholder.com/300x200?text=No+Image";
+        }}
+      />
+      <span className="absolute bottom-2 right-2 bg-[#0D0C0B]/85 text-[#E6C78A] border border-[#594932] text-[10px] font-medium px-2 py-0.5 rounded opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1 pointer-events-none">
+        <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+          <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35m1.85-5.15a7 7 0 11-14 0 7 7 0 0114 0zM11 8v6m-3-3h6" />
+        </svg>
+        Zoom
+      </span>
+    </button>
+  );
+
   const renderStatsBlock = (horizontal = false) => {
     if (!hasStats) return null;
 
@@ -219,31 +322,28 @@ const StoryCardDetail = () => {
     }
 
     return (
-      <div className="bg-[#171513] p-3.5 rounded-lg border border-[#332C24]">
-        <div className="text-[11px] font-serif font-bold uppercase tracking-wider text-[#B5A58A] border-b border-[#2E2821] pb-1.5 mb-2.5">
-          Base Stats
-        </div>
+      <div className="bg-[#141210] p-2.5 rounded-lg border border-[#3B332A]">
         {stats?.is_random ? (
           <div className="space-y-2 text-xs">
             {stats.data?.stat1_type && (
-              <div className="flex justify-between items-center bg-[#211E1A] px-2.5 py-1.5 rounded border border-[#383027]">
-                <span className="text-[#C7B9A1] font-normal">{formatStatLabel(stats.data.stat1_type)}</span>
-                <span className="text-[#D4AF6A] font-bold font-sans tabular-nums">{stats.data.stat1_min} ~ {stats.data.stat1_max}</span>
+              <div className="flex justify-between items-center bg-[#1C1915] px-3 py-2 rounded border border-[#383027]">
+                <span className="text-[#A89A82] uppercase tracking-wide text-[11px]">{formatStatLabel(stats.data.stat1_type)}</span>
+                <span className="text-[#E6C78A] font-bold font-sans tabular-nums">{stats.data.stat1_min} ~ {stats.data.stat1_max}</span>
               </div>
             )}
             {stats.data?.stat2_type && (
-              <div className="flex justify-between items-center bg-[#211E1A] px-2.5 py-1.5 rounded border border-[#383027]">
-                <span className="text-[#C7B9A1] font-normal">{formatStatLabel(stats.data.stat2_type)}</span>
-                <span className="text-[#D4AF6A] font-bold font-sans tabular-nums">{stats.data.stat2_min} ~ {stats.data.stat2_max}</span>
+              <div className="flex justify-between items-center bg-[#1C1915] px-3 py-2 rounded border border-[#383027]">
+                <span className="text-[#A89A82] uppercase tracking-wide text-[11px]">{formatStatLabel(stats.data.stat2_type)}</span>
+                <span className="text-[#E6C78A] font-bold font-sans tabular-nums">{stats.data.stat2_min} ~ {stats.data.stat2_max}</span>
               </div>
             )}
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-2 text-xs">
+          <div className={`grid ${normalStatsList.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2 text-xs`}>
             {normalStatsList.map((s) => (
-              <div key={s.label} className="bg-[#211E1A] px-2.5 py-1.5 rounded border border-[#383027] text-center">
-                <div className="text-[#A89A82] text-[10px] font-normal uppercase tracking-wide">{formatStatLabel(s.label)}</div>
-                <div className="font-bold text-[#D4AF6A] font-sans tabular-nums text-sm mt-0.5">+{s.val}</div>
+              <div key={s.label} className="bg-[#1C1915] px-2.5 py-2 rounded border border-[#383027] text-center">
+                <div className="text-[#A89A82] text-[10px] font-normal uppercase tracking-wider">{formatStatLabel(s.label)}</div>
+                <div className="font-bold text-[#E6C78A] font-sans tabular-nums text-sm mt-0.5">+{s.val}</div>
               </div>
             ))}
           </div>
@@ -260,23 +360,47 @@ const StoryCardDetail = () => {
     const isElemOrBullet = isElementOrBulletEffect(code, name, category);
     const isSpUp = isSpiritPowerUpEffect(code, name);
     const unit = getEffectUnit(code, name, category);
-    const charImgPath = getCharacterLockImage(eff.character_lock);
+    const charLockInfo = getCharacterLockInfo(eff, friends);
     const effectImgPath = getEffectIconPath(eff); 
-    const directionImgPath = getDirectionImage(eff.direction);
+    const directionImgPath = getDirectionIconUrl(eff.direction);
 
     const isStatus = category.toLowerCase().includes('status') || (!isElemOrBullet && !isSpUp && Boolean(eff.target));
     const sign = (isStatus && eff.direction === 'DOWN') ? '-' : '+';
 
     const hasTarget = !isElemOrBullet && Boolean(eff.target);
     const hasDuration = !isElemOrBullet && !isSpUp && eff.duration > 0;
-    const hasRoleLock = Boolean(eff.role_lock && eff.role_lock !== 'ALL');
-    const hasCharLock = Boolean(charImgPath);
+    const roleUpper = String(eff.role_lock || '').trim().toUpperCase();
+    const hasRoleLock = Boolean(roleUpper && roleUpper !== 'ALL' && roleUpper !== 'CHAR');
+    const hasCharLock = Boolean(charLockInfo);
     const hasLock = hasRoleLock || hasCharLock;
+
+    const charBadgeContent = hasCharLock && (
+      <div
+        className="group relative flex items-center gap-2 bg-[#211D18] hover:bg-[#2B251E] border border-[#594932] rounded-full pr-2.5 pl-1 py-0.5 transition-colors shrink-0"
+        title={`Character Lock: ${charLockInfo.label}`}
+      >
+        {charLockInfo.imageUrl && (
+          <div className="w-8 h-8 rounded-full overflow-hidden ring-1 ring-[#D4AF6A] bg-[#141210] shrink-0">
+            <img
+              src={charLockInfo.imageUrl}
+              alt={charLockInfo.label}
+              loading="lazy"
+              decoding="async"
+              className="w-full h-full object-cover object-top scale-150 translate-y-1 transition-transform duration-200 group-hover:scale-[1.65]"
+              onError={(e) => { e.currentTarget.style.display = 'none'; }}
+            />
+          </div>
+        )}
+        <span className="text-[11px] font-semibold text-[#E6C78A] tracking-wide whitespace-nowrap">
+          {charLockInfo.label}
+        </span>
+      </div>
+    );
 
     return (
       <div 
         key={keyIndex} 
-        className="py-2 px-1.5 border-b border-[#2B251E] last:border-b-0 flex items-center justify-between gap-3 min-h-[42px]"
+        className="py-2.5 px-1.5 border-b border-[#2B251E] last:border-b-0 flex items-center justify-between gap-3 min-h-[48px]"
       >
         <div className="flex items-center gap-2.5 min-w-0">
           {hasLock && (
@@ -296,17 +420,13 @@ const StoryCardDetail = () => {
               )}
 
               {hasCharLock && (
-                <div className="w-7 h-7 flex items-center justify-center shrink-0">
-                  <img 
-                    src={charImgPath} 
-                    alt={eff.character_lock} 
-                    title={`Character Lock: ${eff.character_lock}`}
-                    loading="lazy"
-                    decoding="async"
-                    className="w-6 h-6 object-cover rounded-full ring-1 ring-[#C8A464] drop-shadow"
-                    onError={(e) => { e.target.style.display = 'none'; }}
-                  />
-                </div>
+                charLockInfo.friend?.friend_id ? (
+                  <Link to={`/friends/${charLockInfo.friend.friend_id}`}>
+                    {charBadgeContent}
+                  </Link>
+                ) : (
+                  charBadgeContent
+                )
               )}
             </div>
           )}
@@ -376,7 +496,7 @@ const StoryCardDetail = () => {
 
   return (
     <div className="min-h-screen bg-[#0D0C0B] text-[#EDE6D6] p-4 sm:p-8">
-      <div className="max-w-4xl mx-auto space-y-6">
+      <div className="max-w-7xl mx-auto space-y-6">
         
         {/* Back Button & Card ID */}
         <div className="flex justify-between items-center pb-3 border-b border-[#2E2821]">
@@ -402,28 +522,16 @@ const StoryCardDetail = () => {
           <>
             <div className="bg-[#141210] p-4 sm:p-5 rounded-xl border border-[#3B332A] shadow-lg flex flex-col md:flex-row gap-5 items-stretch">
               <div className="w-full md:w-72 shrink-0 flex items-center">
-                <div className="w-full aspect-[3/2] bg-[#1C1A17] rounded-lg border border-[#594B38] p-1 overflow-hidden shadow-md">
-                  <img 
-                    src={card.display_image_url} 
-                    alt={card.name} 
-                    loading="lazy"
-                    decoding="async"
-                    className="w-full h-full object-cover rounded" 
-                    onError={(e) => {
-                      e.target.onerror = null;
-                      e.target.src = "https://via.placeholder.com/300x200?text=No+Image";
-                    }}
-                  />
-                </div>
+                {renderCardArtwork()}
               </div>
 
               <div className="flex-1 flex flex-col justify-between gap-3.5 min-w-0">
-                <div className="space-y-2 border-b border-[#2B251E] pb-3">
+                <div className="space-y-2.5 border-b border-[#2B251E] pb-3">
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5 min-w-0">
                       {card.type && (
                         <img 
-                          src={`/image/type/${card.type.trim()}.png`} 
+                          src={getStoryCardTypeIconUrl(card.type)} 
                           alt={card.type}
                           title={card.type}
                           loading="lazy"
@@ -484,21 +592,8 @@ const StoryCardDetail = () => {
           </>
         ) : (
           <div className="flex flex-col md:flex-row gap-6 items-start">
-            <div className="w-full md:w-64 shrink-0 flex flex-col gap-4">
-              <div className="w-full aspect-[3/2] bg-[#1C1A17] rounded-lg border border-[#594B38] p-1 overflow-hidden shadow-lg">
-                <img 
-                  src={card.display_image_url} 
-                  alt={card.name} 
-                  loading="lazy"
-                  decoding="async"
-                  className="w-full h-full object-cover rounded" 
-                  onError={(e) => {
-                    e.target.onerror = null;
-                    e.target.src = "https://via.placeholder.com/300x200?text=No+Image";
-                  }}
-                />
-              </div>
-
+            <div className="w-full md:w-64 shrink-0 flex flex-col gap-3">
+              {renderCardArtwork()}
               {renderStatsBlock(false)}
             </div>
 
@@ -507,7 +602,7 @@ const StoryCardDetail = () => {
                 <div className="flex items-center gap-3">
                   {card.type && (
                     <img 
-                      src={`/image/type/${card.type.trim()}.png`} 
+                      src={getStoryCardTypeIconUrl(card.type)} 
                       alt={card.type}
                       title={card.type}
                       loading="lazy"
@@ -535,7 +630,70 @@ const StoryCardDetail = () => {
           </div>
         )}
 
+        {/* Danh sách nhân vật có Spell Card (LW / AoE / ST) hưởng lợi nhất */}
+        <RecommendedFriendsForCard
+          results={bestUsers}
+          loading={bestUsersLoading}
+          spellCategory={spellCategory}
+          onChangeSpellCategory={setSpellCategory}
+          mode={optMode}
+          onChangeMode={setOptMode}
+          searchInput={friendSearch}
+          onChangeSearch={setFriendSearch}
+          buildFriendImageUrl={buildFriendImageUrl}
+        />
+
       </div>
+
+      {/* Fullscreen Artwork Lightbox Modal */}
+      {isImageModalOpen && (
+        <div
+          onClick={() => setIsImageModalOpen(false)}
+          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-sm flex flex-col items-center justify-center p-4 sm:p-8 animate-fadeIn"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-5xl flex items-center justify-between gap-4 mb-3 px-1"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <h2 className="text-sm sm:text-lg font-serif font-bold text-[#E6C78A] truncate">
+                {card.name}
+              </h2>
+              <RarityStars rarity={card.rarity} size="sm" />
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsImageModalOpen(false)}
+                aria-label="Close image preview"
+                className="bg-[#1C1A17] hover:bg-[#332722] text-[#EDE6D6] border border-[#453C31] px-3 py-1 rounded text-xs font-semibold transition-colors"
+              >
+                ✕ Close
+              </button>
+            </div>
+          </div>
+
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-w-5xl max-h-[82vh] overflow-hidden rounded-xl border border-[#594B38] bg-[#141210] shadow-2xl"
+          >
+            <img
+              src={cardDisplayImage}
+              alt={card.name}
+              className="block max-w-full max-h-[80vh] w-auto h-auto object-contain select-none"
+              onError={(e) => {
+                e.target.onerror = null;
+                e.target.src = "https://via.placeholder.com/600x400?text=No+Image";
+              }}
+            />
+          </div>
+
+          <p className="text-[11px] text-[#9E917A] mt-2.5">
+             Press ESC or click outside to close
+          </p>
+        </div>
+      )}
     </div>
   );
 };

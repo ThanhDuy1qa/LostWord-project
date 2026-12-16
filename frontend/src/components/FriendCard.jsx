@@ -1,47 +1,72 @@
 import { memo } from 'react';
-import { Link } from 'react-router-dom'; // 🌟 1. Bổ sung Link nếu có trang chi tiết nhân vật
-import { getCharacterImageUrl, getRoleIconUrl } from '../utils/characterUtils';
+import { Link } from 'react-router-dom';
+import { getCharacterImageUrl, getRoleIconUrl, getRebirthIconUrl } from '../utils/imageUtils';
+import { buildFriendDetailPath } from '../utils/friendSlug';
 
-const FriendCard = ({ friend }) => {
+const REBIRTH_ICON_URL = getRebirthIconUrl();
+
+const FriendCard = ({ friend, eager = false }) => {
   if (!friend) return null;
 
-  let finalImageUrl = getCharacterImageUrl(friend.universe, friend.image_url);
-  if (finalImageUrl) {
-    finalImageUrl = finalImageUrl.replaceAll('#', '%23').replaceAll('~', '%7E');
-  }
+  const finalImageUrl =
+    friend.display_image_url || getCharacterImageUrl(friend.universe, friend.image_url);
 
   const roleIconUrl = getRoleIconUrl(friend.role);
-  const universeText = friend.universe ? String(friend.universe).replace(/\s+/g, '') : "B3";
+  const universeText = friend.universe ? String(friend.universe).replace(/\s+/g, '') : 'B3';
+  const detailPath = buildFriendDetailPath(friend);
+  const isRebirth = Number(friend.is_rebirth) === 1 || friend.is_rebirth === true;
 
   return (
     <Link
-      to={`/friend/${friend.friend_id}`}
-      className="rounded-xl overflow-hidden border-2 border-gray-600 hover:border-blue-400 transition-all duration-300 relative flex flex-col shadow-lg shadow-black/60 bg-[#1a1a20] group block cursor-pointer"
-      style={{
-        contentVisibility: 'auto',
-        containIntrinsicSize: '150px 220px', // 🌟 2. Sửa 1px thành 150px để tránh giật khung hình ngang khi cuộn
-      }}
+      to={detailPath}
+      state={{ initialRebirth: isRebirth }}
+      className={`rounded-xl overflow-hidden border-2 transition-colors duration-150 relative flex flex-col bg-[#1a1a20] group block cursor-pointer ${
+        isRebirth
+          ? 'border-[#7A548C]/85 hover:border-[#E6C78A]'
+          : 'border-gray-700 hover:border-blue-400'
+      }`}
     >
       <div className="aspect-[3/4] relative overflow-hidden bg-gray-800 flex-grow">
         <img
           src={finalImageUrl}
           alt={friend.name || 'Character'}
-          loading="lazy"
+          loading={eager ? 'eager' : 'lazy'}
           decoding="async"
-          className="w-full h-full object-cover block group-hover:scale-105 transition-transform duration-500"
+          className="w-full h-full object-cover block transform-gpu group-hover:scale-105 transition-transform duration-200 ease-out"
           onError={(e) => {
-            e.target.onerror = null; // 🌟 3. Chống lặp vô hạn nếu ảnh placeholder cũng bị lỗi
+            e.target.onerror = null;
             e.target.src = 'https://via.placeholder.com/300x400?text=Error';
           }}
         />
 
+        {/* Icon Role góc trái trên */}
         {roleIconUrl && (
-          <div className="absolute top-1 left-1 w-9 h-9 sm:w-11 sm:h-11 z-10 drop-shadow-lg bg-black/40 rounded-full p-1 border border-gray-500/50 flex items-center justify-center">
+          <div className="absolute top-1.5 left-1.5 w-8 h-8 sm:w-9 sm:h-9 z-10 bg-black/70 rounded-full p-1 border border-gray-500/60 flex items-center justify-center pointer-events-none">
             <img
               src={roleIconUrl}
               alt={friend.role || 'Role'}
               title={friend.role}
-              loading="lazy"
+              loading={eager ? 'eager' : 'lazy'}
+              decoding="async"
+              className="w-full h-full object-contain"
+              onError={(e) => {
+                e.target.onerror = null;
+                e.target.style.display = 'none';
+              }}
+            />
+          </div>
+        )}
+
+        {/* Icon Rebirth góc phải trên */}
+        {isRebirth && (
+          <div
+            title="Fantasy Rebirth"
+            className="absolute top-1.5 right-1.5 w-8 h-8 sm:w-9 sm:h-9 z-10 bg-[#1B1324]/80 rounded-full p-1 border border-[#C8A464]/80 shadow-[0_2px_8px_rgba(0,0,0,0.85)] flex items-center justify-center pointer-events-none"
+          >
+            <img
+              src={REBIRTH_ICON_URL}
+              alt="Fantasy Rebirth"
+              loading={eager ? 'eager' : 'lazy'}
               decoding="async"
               className="w-full h-full object-contain"
               onError={(e) => {
@@ -53,14 +78,14 @@ const FriendCard = ({ friend }) => {
         )}
       </div>
 
-      <div className="bg-slate-100 text-slate-800 text-center py-1 border-b border-gray-400 shadow-inner z-10 relative">
-        <h3 className="text-[13px] sm:text-sm font-bold truncate font-serif tracking-wide px-1">
+      <div className="bg-slate-100 text-slate-800 text-center py-1 border-b border-gray-400 z-10 relative">
+        <h3 className="text-xs sm:text-sm font-bold truncate font-serif tracking-wide px-1.5">
           {friend.name}
         </h3>
       </div>
 
       <div className="bg-[#151515] text-white text-center py-1 sm:py-1.5 z-10 relative">
-        <h4 className="text-base sm:text-xl font-bold font-serif tracking-widest drop-shadow-md">
+        <h4 className="text-sm sm:text-lg font-bold font-serif tracking-widest">
           {universeText}
         </h4>
       </div>

@@ -2,8 +2,11 @@ const express = require('express');
 const router = express.Router();
 const { 
   getAllStoryCards, addStoryCard, updateStoryCard, updateSortOrder, deleteStoryCard,
-  getEffectDictionary, getStoryCardEffects, getStoryCardStats , getStoryCardById
+  getEffectDictionary, getStoryCardEffects, getStoryCardStats, getStoryCardById
 } = require('../controllers/storycardController');
+
+// Destructuring đúng tên hàm và đúng tên file caculatorController
+const { getStoryCardBestUsers } = require('../controllers/caculatorController');
 
 // 1. CÁC ROUTE TĨNH PHẢI NẰM TRÊN CÙNG
 router.get('/dictionary/effects', getEffectDictionary);
@@ -14,6 +17,7 @@ router.post('/', addStoryCard);
 router.get('/:id', getStoryCardById);
 router.get('/:id/effects', getStoryCardEffects);
 router.get('/:id/stats', getStoryCardStats);
+router.get('/:storycardId/best-users', getStoryCardBestUsers);
 router.put('/:id', updateStoryCard);
 router.patch('/:id/order', updateSortOrder);
 router.delete('/:id', deleteStoryCard);
