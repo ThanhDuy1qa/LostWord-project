@@ -3,7 +3,7 @@ const router = express.Router();
 const { 
   getAllStoryCards, addStoryCard, updateStoryCard, updateSortOrder, deleteStoryCard,
   getEffectDictionary, getStoryCardEffects, getStoryCardStats, getStoryCardById
-} = require('../controllers/storycardController');
+} = require('../controllers/storyCardController');
 
 // Destructuring đúng tên hàm và đúng tên file caculatorController
 const { getStoryCardBestUsers } = require('../controllers/caculatorController');
