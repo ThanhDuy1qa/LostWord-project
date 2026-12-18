@@ -5,7 +5,7 @@ const path = require('path');
 const friendRoutes = require('./routes/friendRoutes');
 const storyCardRoutes = require('./routes/storyCardRoutes');
 const app = express();
-const caculatorRoutes = require('./routes/caculatorRoutes');
+const calculatorRoutes = require('./routes/calculatorRoutes');
 
 app.use(cors()); // Phải có cái này để React gọi được
 app.use(express.json());
@@ -25,7 +25,7 @@ app.get('/test', (req, res) => res.json({ message: "Backend is running!" }));
 // Route cho Story Cards
 app.use('/api/storycards', storyCardRoutes);
 
-app.use('/api/caculator', caculatorRoutes);
+app.use('/api/calculator', calculatorRoutes);
 
 const PORT = process.env.PORT;
 app.listen(PORT, () => {

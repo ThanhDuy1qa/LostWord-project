@@ -2,12 +2,12 @@ import React, { useState, useEffect, useRef, useCallback, useMemo, startTransiti
 import { useNavigate } from 'react-router-dom';
 import FriendCard from '../components/FriendCard';
 import FriendSelectInput from '../components/FriendSelectInput';
-
+import { getRebirthIconUrl } from '../utils/imageUtils';
 import { useFriends, slicePrebuiltGroups } from '../hooks/useFriends';
 import { preloadAndDecodeImage } from '../utils/imagePreloader';
 import { buildFriendDetailPath } from '../utils/friendSlug';
 
-const REBIRTH_ICON_URL = '/image/ui/Rebirth.png';
+const REBIRTH_ICON_URL = getRebirthIconUrl();
 const BATCH_SIZE = 48;
 const GRID_CLASSES =
   'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-7 2xl:grid-cols-8 gap-3 sm:gap-4';

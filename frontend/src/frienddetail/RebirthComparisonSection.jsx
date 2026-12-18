@@ -7,11 +7,121 @@ import {
   PASSIVE_TRIGGER_LABELS,
 } from '../constants/friendDetailConfig';
 import { formatLabel, formatNumberClean } from '../utils/friendDetailHelpers';
+import {
+  normalizeBulletPropertyItem,
+  formatBulletPropertyPreview,
+} from '../utils/friendParsers';
 import { resolveEffectIcon, ensureWebp } from '../utils/iconResolver';
 import SkillEffectsDisplay from './SkillEffectsDisplay';
 import BulletLineCard from './BulletLineCard';
 
 const REBIRTH_ICON_URL = getRebirthIconUrl();
+
+// Chuẩn hóa danh sách killers của 1 bullet line
+const getKillersArray = (bullet) => {
+  if (!bullet) return [];
+  if (Array.isArray(bullet.killers)) {
+    return bullet.killers.map((k) => String(k).trim()).filter(Boolean);
+  }
+  if (typeof bullet.killers === 'string' && bullet.killers.trim()) {
+    return bullet.killers
+      .split(',')
+      .map((k) => k.trim())
+      .filter(Boolean);
+  }
+  return [];
+};
+
+// Chuẩn hóa danh sách inline properties của 1 bullet line thành mảng text dễ so sánh
+const getPropLabelsArray = (bullet, effectDict = []) => {
+  if (!bullet || !Array.isArray(bullet.properties)) return [];
+  return bullet.properties
+    .map((prop) => {
+      const item = normalizeBulletPropertyItem(prop, effectDict);
+      return (item.property_text || formatBulletPropertyPreview(item, effectDict) || '').trim();
+    })
+    .filter(Boolean);
+};
+
+// Trả về đúng những phần thay đổi để BulletLineCard tự khoanh vùng trực tiếp
+const computeBulletDiffDetails = (before, after, existingDiff, effectDict = []) => {
+  if (!after) return null;
+
+  if (!before) {
+    return {
+      status: 'ADDED',
+      changedStats: { pwr: true, acc: true, cri: true },
+      addedKillers: getKillersArray(after),
+      changedProps: getPropLabelsArray(after, effectDict),
+      hasInlineChange: true,
+      summaryBadges: [{ label: 'NEW LINE', type: 'added' }],
+    };
+  }
+
+  const bPwr = Number(before.power ?? before.pwr ?? 0);
+  const aPwr = Number(after.power ?? after.pwr ?? 0);
+  const bAcc = Number(before.accuracy ?? before.acc ?? 80);
+  const aAcc = Number(after.accuracy ?? after.acc ?? 80);
+  const bCri = Number(before.crit_rate ?? before.crit ?? before.cri ?? 0);
+  const aCri = Number(after.crit_rate ?? after.crit ?? after.cri ?? 0);
+
+  const changedStats = {
+    pwr: bPwr !== aPwr,
+    acc: bAcc !== aAcc,
+    cri: bCri !== aCri,
+  };
+
+  const bKillers = getKillersArray(before);
+  const aKillers = getKillersArray(after);
+  const addedKillers = aKillers.filter((k) => !bKillers.includes(k));
+
+  const bProps = getPropLabelsArray(before, effectDict);
+  const aProps = getPropLabelsArray(after, effectDict);
+  const changedProps = aProps.filter((p) => !bProps.includes(p));
+
+  const summaryBadges = [];
+  if (changedStats.pwr) summaryBadges.push({ label: `PWR: ${bPwr} → ${aPwr}`, type: 'stat' });
+  if (changedStats.acc) summaryBadges.push({ label: `ACC: ${bAcc}% → ${aAcc}%`, type: 'stat' });
+  if (changedStats.cri) summaryBadges.push({ label: `CRI: ${bCri}% → ${aCri}%`, type: 'stat' });
+  if (addedKillers.length > 0) {
+    summaryBadges.push({
+      label: `Killer: ${addedKillers.join(', ')}`,
+      type: 'killer',
+    });
+  }
+  changedProps.forEach((p) => {
+    summaryBadges.push({
+      label: p,
+      type: 'inline',
+    });
+  });
+
+  const hasStatChange = changedStats.pwr || changedStats.acc || changedStats.cri;
+  const hasInlineChange = addedKillers.length > 0 || changedProps.length > 0;
+
+  if (!hasStatChange && !hasInlineChange) {
+    if (existingDiff && existingDiff.status !== 'UNCHANGED') {
+      return { ...existingDiff, summaryBadges };
+    }
+    return {
+      status: 'UNCHANGED',
+      changedStats: {},
+      addedKillers: [],
+      changedProps: [],
+      hasInlineChange: false,
+      summaryBadges: [],
+    };
+  }
+
+  return {
+    status: 'MODIFIED',
+    changedStats,
+    addedKillers,
+    changedProps,
+    hasInlineChange,
+    summaryBadges,
+  };
+};
 
 const AbilityItemCard = ({ item, idx, effectMap, effectDict }) => {
   const upperCode = String(item.effect_code || '').toUpperCase();
@@ -79,7 +189,7 @@ const AbilityItemCard = ({ item, idx, effectMap, effectDict }) => {
         {(!isBarrierGroup || showBarrierValue) && (
           <span
             className={`font-extrabold ${
-              item.direction === 'DOWN' ? 'text-[#E08B96]' : 'text-[#84C7A0]'
+              item.direction === 'DOWN' ? 'text-[#E08B96]' : 'text-[#89A88E]'
             }`}
           >
             {signedValue}
@@ -166,7 +276,7 @@ const PassiveItemCard = ({ item, idx, effectMap }) => {
       <span className="font-bold text-[#EDE6D6]">{baseLabel}</span>
       <span
         className={`font-extrabold ${
-          item.direction === 'DOWN' ? 'text-[#E08B96]' : 'text-[#84C7A0]'
+          item.direction === 'DOWN' ? 'text-[#E08B96]' : 'text-[#89A88E]'
         }`}
       >
         {signedValue}
@@ -217,7 +327,7 @@ const RebirthComparisonSection = ({
             </h2>
             <p className="text-xs sm:text-sm text-[#DFD5C0] flex flex-wrap items-center gap-1.5">
               <span>{normalName}</span>
-              <span className="text-[#C8A464] font-bold">to</span>
+              <span className="text-[#C8A464] font-bold">→</span>
               <span className="text-[#D4BEE6] font-bold">{rebirthName}</span>
             </p>
           </div>
@@ -259,7 +369,7 @@ const RebirthComparisonSection = ({
                   key={st.key}
                   className={`border rounded-xl p-3 flex flex-col justify-between gap-1.5 ${
                     st.diff > 0
-                      ? 'bg-[#171E19]/80 border-[#3B664E]'
+                      ? 'bg-[#181B18]/75 border-[#3E5242]'
                       : 'bg-[#141210]/65 border-[#332C24]'
                   }`}
                 >
@@ -267,26 +377,23 @@ const RebirthComparisonSection = ({
                     <span className="text-[11px] font-bold uppercase text-[#9E917A]">
                       {st.label}
                     </span>
-                    <span
-                      className={`text-[11px] font-black px-1.5 py-0.5 rounded tabular-nums ${
-                        st.diff > 0
-                          ? 'bg-[#16241B] text-[#84C7A0] border border-[#3B664E]'
-                          : st.diff < 0
-                          ? 'bg-[#2B1717] text-[#E08B96] border border-[#633232]'
-                          : 'bg-[#1C1A17] text-[#8C8270]'
-                      }`}
-                    >
-                      {st.diff > 0
-                        ? `+${st.diff.toLocaleString()}`
-                        : st.diff === 0
-                        ? '0'
-                        : st.diff.toLocaleString()}
-                    </span>
+
+                    {st.diff !== 0 && (
+                      <span
+                        className={`text-xs font-extrabold tabular-nums ${
+                          st.diff > 0 ? 'text-[#89A88E]' : 'text-[#C9858E]'
+                        }`}
+                      >
+                        {st.diff > 0
+                          ? `+${st.diff.toLocaleString()}`
+                          : st.diff.toLocaleString()}
+                      </span>
+                    )}
                   </div>
 
                   <div className="text-xs text-[#B8AE9A] tabular-nums flex items-center gap-1.5">
                     <span>{st.before.toLocaleString()}</span>
-                    <span className="text-[#C8A464] font-bold">to</span>
+                    <span className="text-[#C8A464] font-bold">→</span>
                     <strong className="text-[#EDE6D6] text-sm sm:text-base">
                       {st.after.toLocaleString()}
                     </strong>
@@ -312,12 +419,6 @@ const RebirthComparisonSection = ({
                   const beforeCd = sk.before?.cooldown ?? sk.before?.cd ?? '-';
                   const afterCd = sk.after?.cooldown ?? sk.after?.cd ?? '-';
                   const cdChanged = String(beforeCd) !== String(afterCd);
-                  const skillTitle =
-                    sk.after?.skill_name ||
-                    sk.after?.name ||
-                    sk.before?.skill_name ||
-                    sk.before?.name ||
-                    `Skill ${sk.index}`;
 
                   return (
                     <div
@@ -327,21 +428,17 @@ const RebirthComparisonSection = ({
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2E2821] pb-2">
                         <div className="flex items-center gap-2">
                           <span className="font-serif font-bold text-sm sm:text-base text-[#E6C78A]">
-                            Skill {sk.index}: {skillTitle}
+                            Skill {sk.index}
                           </span>
-                          <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-[#2D1F36] text-[#FDE047] border border-[#7A548C]">
+                          <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#2B2216] text-[#E6C78A] border border-[#6E5836]">
                             Upgraded
                           </span>
                         </div>
-                        <span
-                          className={`text-xs font-bold px-2.5 py-1 rounded-md border ${
-                            cdChanged
-                              ? 'bg-[#1B241E] border-[#3B664E] text-[#84C7A0]'
-                              : 'bg-[#0D0C0B]/80 border-[#453C31] text-[#D4BEE6]'
-                          }`}
-                        >
-                          CD: {beforeCd}T to <strong>{afterCd}T</strong>
-                        </span>
+                        {cdChanged && (
+                          <span className="text-xs font-bold px-2.5 py-1 rounded-md border bg-[#181B18] border-[#3E5242] text-[#89A88E]">
+                            CD: {beforeCd}T → <strong>{afterCd}T</strong>
+                          </span>
+                        )}
                       </div>
 
                       <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
@@ -357,7 +454,7 @@ const RebirthComparisonSection = ({
 
                         <div className="bg-[#1B1622]/85 border border-[#C8A464]/80 rounded-xl p-3 flex flex-col gap-2 shadow-[0_0_15px_rgba(200,164,100,0.12)]">
                           <div className="flex items-center justify-between border-b border-[#433252] pb-1">
-                            <span className="text-[11px] font-bold uppercase tracking-wider text-[#FDE047]">
+                            <span className="text-[11px] font-bold uppercase tracking-wider text-[#E6C78A]">
                               After Rebirth
                             </span>
                             <img src={REBIRTH_ICON_URL} alt="Rebirth" className="w-4 h-4 object-contain" />
@@ -406,7 +503,7 @@ const RebirthComparisonSection = ({
                   </div>
 
                   <div className="bg-[#1B1622]/85 p-3 rounded-xl border border-[#C8A464]/80 flex flex-col gap-2">
-                    <span className="text-[11px] font-bold uppercase text-[#FDE047]">
+                    <span className="text-[11px] font-bold uppercase text-[#E6C78A]">
                       After Rebirth
                     </span>
                     {comparison.afterSwitch && (
@@ -446,7 +543,7 @@ const RebirthComparisonSection = ({
                   </div>
 
                   <div className="bg-[#1B1622]/85 p-3 rounded-xl border border-[#C8A464]/80 flex flex-col gap-2">
-                    <span className="text-[11px] font-bold uppercase text-[#FDE047]">
+                    <span className="text-[11px] font-bold uppercase text-[#E6C78A]">
                       After Rebirth
                     </span>
                     {comparison.afterPassives.map((p, i) => (
@@ -492,11 +589,6 @@ const RebirthComparisonSection = ({
                         </span>
 
                         <div className="flex flex-wrap items-center gap-1.5">
-                          {hasBulletChanges && (
-                            <span className="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-[#FDE047] text-[#111215]">
-                              {sc.changedBulletCount} Bullet Line{sc.changedBulletCount > 1 ? 's' : ''} Upgraded
-                            </span>
-                          )}
                           {showPreEffects && (
                             <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-[#292217] text-[#F2D49B] border border-[#7A6038]">
                               Pre-Effect Changed
@@ -539,7 +631,6 @@ const RebirthComparisonSection = ({
                                 <BulletLineCard
                                   key={b.id || bIdx}
                                   bullet={b}
-                                  bIndex={bIdx}
                                   effectMap={effectMap}
                                   effectDict={effectDict}
                                   compact
@@ -566,75 +657,118 @@ const RebirthComparisonSection = ({
                         </div>
 
                         {/* AFTER REBIRTH */}
-                        <div className="bg-[#1B1622]/85 border border-[#C8A464]/80 rounded-xl p-3 flex flex-col gap-2.5">
-                          <div className="flex items-center justify-between border-b border-[#433252] pb-1">
-                            <span className="text-[11px] font-bold uppercase tracking-wider text-[#FDE047]">
-                              After Rebirth
-                            </span>
-                            <img src={REBIRTH_ICON_URL} alt="Rebirth" className="w-4 h-4 object-contain" />
-                          </div>
+<div className="bg-[#1B1622]/85 border border-[#C8A464]/80 rounded-xl p-3 flex flex-col gap-2.5">
+  <div className="flex items-center justify-between border-b border-[#433252] pb-1">
+    <span className="text-[11px] font-bold uppercase tracking-wider text-[#E6C78A]">
+      After Rebirth
+    </span>
+    <img src={REBIRTH_ICON_URL} alt="Rebirth" className="w-4 h-4 object-contain" />
+  </div>
 
-                          {showPreEffects && (
-                            <div className="p-2.5 rounded-lg border bg-[#292115]/90 border-[#FDE047] ring-1 ring-[#FDE047]/60">
-                              <div className="flex items-center justify-between mb-1.5">
-                                <span className="text-[10px] font-bold uppercase text-[#F2D49B]">
-                                  Pre-Attack Effects
-                                </span>
-                                <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-[#FDE047] text-[#111215]">
-                                  Upgraded
-                                </span>
-                              </div>
-                              {sc.after?.pre_effects?.length > 0 ? (
-                                <SkillEffectsDisplay
-                                  effects={sc.after.pre_effects}
-                                  effectDict={effectDict}
-                                />
-                              ) : (
-                                <p className="text-xs text-[#9E917A] italic">None</p>
-                              )}
-                            </div>
-                          )}
+  {showPreEffects && (
+    <div className="p-2.5 rounded-lg border bg-[#292115]/90 border-[#C8A464]/80 ring-1 ring-[#C8A464]/35">
+      <div className="flex items-center justify-between mb-1.5">
+        <span className="text-[10px] font-bold uppercase text-[#F2D49B]">
+          Pre-Attack Effects
+        </span>
+        <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#2B2216] text-[#E6C78A] border border-[#6E5836]">
+          Upgraded
+        </span>
+      </div>
+      {sc.after?.pre_effects?.length > 0 ? (
+        <SkillEffectsDisplay
+          effects={sc.after.pre_effects}
+          effectDict={effectDict}
+        />
+      ) : (
+        <p className="text-xs text-[#9E917A] italic">None</p>
+      )}
+    </div>
+  )}
 
-                          {hasBulletChanges && afterBullets.length > 0 && (
-                            <div className="flex flex-col gap-2.5">
-                              {afterBullets.map((b, bIdx) => {
-                                const lineDiff = sc.lineHighlights?.find((h) => h.lineIndex === bIdx);
-                                return (
-                                  <BulletLineCard
-                                    key={b.id || bIdx}
-                                    bullet={b}
-                                    bIndex={bIdx}
-                                    effectMap={effectMap}
-                                    effectDict={effectDict}
-                                    compact
-                                    rebirthDiff={lineDiff}
-                                  />
-                                );
-                              })}
-                            </div>
-                          )}
+  {hasBulletChanges && afterBullets.length > 0 && (
+    <div className="flex flex-col gap-2.5">
+      {afterBullets.map((b, bIdx) => {
+        const existingDiff = sc.lineHighlights?.find(
+          (h) => h.lineIndex === bIdx
+        );
+        const detailedDiff = computeBulletDiffDetails(
+          beforeBullets[bIdx],
+          b,
+          existingDiff,
+          effectDict
+        );
 
-                          {showPostEffects && (
-                            <div className="p-2.5 rounded-lg border bg-[#261B33]/90 border-[#FDE047] ring-1 ring-[#FDE047]/60">
-                              <div className="flex items-center justify-between mb-1.5">
-                                <span className="text-[10px] font-bold uppercase text-[#E1CCF2]">
-                                  Post-Attack Effects
-                                </span>
-                                <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-[#FDE047] text-[#111215]">
-                                  Upgraded
-                                </span>
-                              </div>
-                              {sc.after?.post_effects?.length > 0 ? (
-                                <SkillEffectsDisplay
-                                  effects={sc.after.post_effects}
-                                  effectDict={effectDict}
-                                />
-                              ) : (
-                                <p className="text-xs text-[#9E917A] italic">None</p>
-                              )}
-                            </div>
-                          )}
-                        </div>
+        const hasChange =
+          detailedDiff &&
+          detailedDiff.status !== 'UNCHANGED' &&
+          detailedDiff.summaryBadges?.length > 0;
+
+        return (
+          <div
+            key={b.id || bIdx}
+            className={`flex flex-col gap-1.5 rounded-xl transition-all ${
+              hasChange
+                ? 'p-1.5 bg-[#2A2215]/75 border border-[#C8A464]/90 shadow-[0_0_12px_rgba(200,164,100,0.2)]'
+                : ''
+            }`}
+          >
+            <BulletLineCard
+              bullet={b}
+              effectMap={effectMap}
+              effectDict={effectDict}
+              compact
+              rebirthDiff={detailedDiff}
+            />
+
+            {hasChange && (
+              <div className="flex flex-col items-start gap-1.5 px-2 pb-1">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#E6C78A]">
+                  Changed:
+                </span>
+                {detailedDiff.summaryBadges.map((badge, i) => (
+                  <span
+                    key={i}
+                    className={`text-[11px] font-bold px-2.5 py-1 rounded border leading-snug ${
+                      badge.type === 'stat'
+                        ? 'bg-[#18291E] text-[#84C7A0] border-[#3E6B4F]'
+                        : badge.type === 'killer'
+                        ? 'bg-[#2B1F16] text-[#F2D49B] border-[#9E7B47]'
+                        : 'bg-[#261B36] text-[#E1CCF2] border-[#8B62B8]'
+                    }`}
+                  >
+                    {badge.label}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  )}
+
+  {showPostEffects && (
+    <div className="p-2.5 rounded-lg border bg-[#261B33]/90 border-[#C8A464]/80 ring-1 ring-[#C8A464]/35">
+      <div className="flex items-center justify-between mb-1.5">
+        <span className="text-[10px] font-bold uppercase text-[#E1CCF2]">
+          Post-Attack Effects
+        </span>
+        <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#2B2216] text-[#E6C78A] border border-[#6E5836]">
+          Upgraded
+        </span>
+      </div>
+      {sc.after?.post_effects?.length > 0 ? (
+        <SkillEffectsDisplay
+          effects={sc.after.post_effects}
+          effectDict={effectDict}
+        />
+      ) : (
+        <p className="text-xs text-[#9E917A] italic">None</p>
+      )}
+    </div>
+  )}
+</div>
                       </div>
                     </div>
                   );

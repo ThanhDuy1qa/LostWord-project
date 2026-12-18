@@ -1,8 +1,8 @@
 const express = require('express');
 const router = express.Router();
-const caculatorController = require('../controllers/caculatorController');
+const calculatorController = require('../controllers/calculatorController');
 
-router.get('/spellcard/:spellcardId', caculatorController.getSpellCardRecommendations);
-router.get('/storycard/:storycardId', caculatorController.getStoryCardBestUsers);
+router.get('/spellcard/:spellcardId', calculatorController.getSpellCardRecommendations);
+router.get('/storycard/:storycardId', calculatorController.getStoryCardBestUsers);
 
 module.exports = router;

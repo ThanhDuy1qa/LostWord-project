@@ -125,6 +125,7 @@ const formatBulletPropertyText = (row) => {
 };
 
 // Chuẩn hóa dữ liệu property (Object hoặc String text cũ) thành 1 dòng INSERT cho bảng bulletproperty
+// Chuẩn hóa dữ liệu property (Object hoặc String text cũ) thành 1 dòng INSERT cho bảng bulletproperty
 const normalizeBulletPropertyRow = (prop, bulletPropByCode, validEffectCodes) => {
   const safeNum = (v, def = null) => {
     if (v === null || v === undefined || v === '') return def;
@@ -329,13 +330,13 @@ const normalizeBulletPropertyRow = (prop, bulletPropByCode, validEffectCodes) =>
 
   return null;
 };
+
 const mapFolder = (u) => {
   if (!u) return '';
   return u.replaceAll('>', '__').replaceAll('<', '_').replaceAll('#', '%');
 };
 
 const EFFECT_PATTERNS = [
-  [/secret\s*seal|membrane|max\s*barriers.*down|max\s*spirit\s*power.*down/i, 'SECRET_SEAL'],
   [/\[field\]/i, 'FIELD_EFFECT'],
   [/reduces?\s+[\d.]+%.*dmg|dmg\s*reduction|incoming\s*dmg\s*reduction|dmg\s*taken/i, 'DMG_REDUCTION'],
   [/reduces?\s+skill\s*cds?|skill\s*cd\s*reduction|cooldown\s*reduction/i, 'SKILL_CD_REDUCTION'],
@@ -395,25 +396,6 @@ const ensureValidEffectCode = (rawCode, rawText, validCodesSet) => {
   return 'DMG_UP';
 };
 
-const parseBulletStats = (bl = {}) => {
-  const raw = String(bl.raw_stats || '');
-  const m = raw.match(/PWR\s+([\d.]+)\s+ACC\s+([\d.]+)%?\s+CRI\s+([\d.]+)%?\s+x(\d+)(?:\s+(\d+))?/i);
-
-  const numOr = (val, fallback) => {
-    if (val === undefined || val === null || val === '') return fallback;
-    const n = Number(val);
-    return Number.isNaN(n) ? fallback : n;
-  };
-
-  return {
-    pwr: numOr(bl.pwr ?? bl.power, m ? parseFloat(m[1]) : 0),
-    acc: numOr(bl.acc ?? bl.accuracy, m ? parseInt(m[2], 10) : 100),
-    cri: numOr(bl.cri ?? bl.crit_rate ?? bl.crit, m ? parseInt(m[3], 10) : 0),
-    bullet_count: numOr(bl.bullet_count ?? bl.count, m ? parseInt(m[4], 10) : 1),
-    boost_cost: numOr(bl.boost_cost ?? bl.p_cost, m && m[5] !== undefined ? parseInt(m[5], 10) : 0),
-  };
-};
-
 const normalizeDamageType = (damageType, rawStats = '') => {
   const upper = String(damageType || '').trim().toUpperCase();
   if (upper.includes('YIN')) return 'YIN';
@@ -422,7 +404,7 @@ const normalizeDamageType = (damageType, rawStats = '') => {
   return 'YANG';
 };
 
-// 1. Lấy danh sách nhân vật gọn nhẹ cho trang List
+// 1. Lấy danh sách nhân vật (Gọn cột + EXISTS + RAM Cache 1h)
 const getAllFriends = async (req, res) => {
   try {
     const now = Date.now();
@@ -437,11 +419,15 @@ const getAllFriends = async (req, res) => {
         f.name,
         f.universe,
         f.role,
+        f.rarity_code,
         f.is_rebirth,
-        COALESCE(NULLIF(f.image_url, ''), base.image_url) AS image_url
-      FROM friend f
+        f.base_friend_id,
+        f.sort_order,
+        COALESCE(NULLIF(f.image_url, ''), base.image_url) AS image_url,
+        EXISTS(SELECT 1 FROM friendstat fs WHERE fs.friend_id = f.friend_id) AS has_details
+      FROM friend f 
       LEFT JOIN friend base ON f.base_friend_id = base.friend_id
-      ORDER BY f.is_rebirth ASC, f.sort_order ASC, f.friend_id ASC
+      ORDER BY f.sort_order ASC, f.friend_id ASC
     `);
 
     cachedFriendsList = rows;
@@ -454,25 +440,12 @@ const getAllFriends = async (req, res) => {
     res.status(500).json({ error: "Không thể lấy dữ liệu nhân vật" });
   }
 };
+
 // 2. Thêm nhân vật
 const addFriend = async (req, res) => {
   try {
     const { name, rarity_code, universe, role, image_url, is_rebirth, base_friend_id } = req.body;
 
-    if (is_rebirth) {
-  const [existing] = await pool.query(
-    `SELECT friend_id FROM friend 
-     WHERE is_rebirth = 1 
-       AND (
-         (base_friend_id IS NOT NULL AND base_friend_id = ?) 
-         OR (universe = ? AND LOWER(name) = LOWER(?))
-       )`,
-    [base_friend_id || 0, universe || '', name || '']
-  );
-  if (existing.length > 0) {
-    return res.status(400).json({ error: "Nhân vật tái sinh đã tồn tại" });
-  }
-}
     if (universe) {
       const folderName = mapFolder(universe);
       const universeDirPath = path.join(ROOT_DIR, folderName);
@@ -816,28 +789,16 @@ const getFriendById = async (req, res) => {
         effectsMap[e.spellcard_id].push(e);
       });
 
-     const bulletsMap = {};
+      const bulletsMap = {};
       bullets.forEach(b => {
         if (!bulletsMap[b.spellcard_id]) bulletsMap[b.spellcard_id] = [];
-        const pwr = Number(b.pwr ?? 0);
-        const acc = Number(b.acc ?? 100);
-        const cri = Number(b.cri ?? 0);
-        const bulletCount = Number(b.bullet_count ?? 1);
-        const boostCost = Number(b.boost_cost ?? 0);
-
         bulletsMap[b.spellcard_id].push({
           id: b.bullet_id,
-          pwr,
-          power: pwr,
-          acc,
-          accuracy: acc,
-          cri,
-          crit_rate: cri,
-          crit: cri,
-          bullet_count: bulletCount,
-          count: bulletCount,
-          boost_cost: boostCost,
-          p_cost: boostCost,
+          pwr: b.pwr ?? 0,
+          acc: b.acc ?? 100,
+          cri: b.cri ?? 0,
+          bullet_count: b.bullet_count ?? 1,
+          boost_cost: b.boost_cost ?? 0,
           damage_type: normalizeDamageType(b.damage_type),
           element: b.element,
           bullet_type: b.bullet_type,
@@ -1039,9 +1000,7 @@ const updateFriendDetails = async (req, res) => {
               eff.is_recurring ? 1 : 0,
               eff.scale_by || 'NONE',
               eff.element_code || null,
-              ['FIELD_EFFECT', 'SECRET_SEAL', 'SYSTEM_MODIFIER'].includes(validCode)
-              ? (eff.field_stat || null)
-              : null,
+              validCode === 'FIELD_EFFECT' ? (eff.field_stat || null) : null,
               eff.sync_from_stat || null,
               eff.sync_to_stat || null,
               rawText || null
@@ -1198,19 +1157,18 @@ const updateFriendDetails = async (req, res) => {
           });
         }
 
-        if (Array.isArray(sc.bullet_lines)) {
+       if (Array.isArray(sc.bullet_lines)) {
           sc.bullet_lines.forEach((bl, bIdx) => {
             const lineIndex = bIdx + 1;
-            const dmgType = normalizeDamageType(bl.damage_type, bl.raw_stats);
-            const bStats = parseBulletStats(bl);
+            const dmgType = normalizeDamageType(bl.damage_type);
             allBulletRows.push([
               spellcardId,
               lineIndex,
-              bStats.pwr,
-              bStats.acc,
-              bStats.cri,
-              bStats.bullet_count,
-              bStats.boost_cost,
+              safeFloat(bl.pwr, 0),
+              safeFloat(bl.acc, 100),
+              safeFloat(bl.cri, 0),
+              safeInt(bl.bullet_count, 1),
+              safeInt(bl.boost_cost, 0),
               dmgType,
               bl.element || '',
               bl.bullet_type || ''

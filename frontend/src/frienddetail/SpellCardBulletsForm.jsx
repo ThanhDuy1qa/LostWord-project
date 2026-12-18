@@ -71,25 +71,27 @@ const SpellCardBulletsForm = ({ bullet, bIndex, effectDict = [], effectMap, onCh
       >
         <div className="w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-2xl bg-[#14161B]/80 border-2 border-white/75 shadow-[0_3px_10px_rgba(0,0,0,0.45)] flex items-center justify-center p-1.5 overflow-hidden">
           <img
-            key={bulletIconUrl}
-            src={bulletIconUrl}
-            alt={currentBulletType}
-            className="w-full h-full object-contain drop-shadow-[0_2px_3px_rgba(0,0,0,0.85)]"
-            onLoad={(e) => {
-              e.currentTarget.style.display = '';
-            }}
-            onError={(e) => {
-              const fallbackCloud = getBulletIconUrl(currentBulletType);
-              if (e.currentTarget.src !== fallbackCloud && !e.currentTarget.dataset.retried) {
-                e.currentTarget.dataset.retried = '1';
-                e.currentTarget.src = fallbackCloud;
-              } else if (e.currentTarget.src.endsWith('.webp')) {
-                e.currentTarget.src = e.currentTarget.src.replace(/\.webp$/i, '.png');
-              } else {
-                e.currentTarget.style.display = 'none';
-              }
-            }}
-          />
+  key={bulletIconUrl}
+  src={bulletIconUrl}
+  alt={currentBulletType}
+  title={currentBulletType}
+  loading="lazy"
+  className="w-full h-full object-contain"
+  onLoad={(e) => {
+    e.currentTarget.style.display = '';
+  }}
+  onError={(e) => {
+    const fallbackCloud = getBulletIconUrl(currentBulletType);
+    if (e.currentTarget.src !== fallbackCloud && !e.currentTarget.dataset.retried) {
+      e.currentTarget.dataset.retried = '1';
+      e.currentTarget.src = fallbackCloud;
+    } else if (e.currentTarget.src.endsWith('.webp')) {
+      e.currentTarget.src = e.currentTarget.src.replace(/\.webp$/i, '.png');
+    } else {
+      e.currentTarget.style.display = 'none';
+    }
+  }}
+/>
         </div>
         <span
           className={`mt-1 text-[10px] font-black tracking-wider uppercase truncate max-w-full ${

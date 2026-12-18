@@ -34,7 +34,7 @@ import SkillEffectsDisplay from '../frienddetail/SkillEffectsDisplay';
 import BulletLineCard from '../frienddetail/BulletLineCard';
 import RebirthComparisonSection from '../frienddetail/RebirthComparisonSection';
 import RecommendedStoryCards from '../frienddetail/RecommendedStoryCards';
-
+import { API_BASE_URL } from '../config/api';
 
 const DetailBodySkeleton = () => (
   <div className="flex flex-col gap-5 animate-pulse">
@@ -519,11 +519,10 @@ const FriendDetail = () => {
     const controller = new AbortController();
     setScCalculatorLoading(true);
 
-    const apiBase = import.meta.env.VITE_API_URL;
     axios
-      .get(`${apiBase}/api/caculator/spellcard/${activeScId}?limit=25`, {
-        signal: controller.signal,
-      })
+  .get(`${API_BASE_URL}/calculator/spellcard/${activeScId}?limit=25`, {
+    signal: controller.signal,
+  })
       .then((res) => {
         if (!controller.signal.aborted) {
           setScCalculatorMap((prev) => ({

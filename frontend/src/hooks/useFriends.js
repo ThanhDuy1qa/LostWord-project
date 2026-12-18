@@ -167,8 +167,8 @@ export const useFriends = () => {
       const meta = parseUniverseSortKey(friend.universe);
       const isRebirth = Number(friend.is_rebirth) === 1 || friend.is_rebirth === true;
       const searchBlob =
-        friend._searchName ||
-        `${friend.name || ''} ${friend.universe || ''}`.toLowerCase();
+        friend._searchCombined ||
+        `${friend.name || ''} ${friend.universe || ''} ${friend.code || ''}`.toLowerCase();
       const displayImageUrl = getFriendDisplayUrl(
         friend.image_url,
         friend.universe,
@@ -187,10 +187,15 @@ export const useFriends = () => {
   }, [friends]);
 
   const searchedFriends = useMemo(() => {
-    const term = deferredSearchTerm.trim().toLowerCase();
-    if (!term) return preparedAll;
-    return preparedAll.filter((friend) => friend._searchBlob.includes(term));
-  }, [preparedAll, deferredSearchTerm]);
+  const term = deferredSearchTerm.trim().toLowerCase();
+  if (!term) return preparedAll;
+
+  const searchWords = term.split(/\s+/).filter(Boolean);
+
+  return preparedAll.filter((friend) =>
+    searchWords.every((word) => friend._searchBlob.includes(word))
+  );
+}, [preparedAll, deferredSearchTerm]);
 
   const { universeFilterOptions, normalIndex, rebirthIndex } = useMemo(() => {
     const normal = [];

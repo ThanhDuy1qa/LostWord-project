@@ -1,12 +1,76 @@
+// src/frienddetail/BulletLineCard.jsx
 import React, { memo } from 'react';
-import { ELEMENT_STYLES, getPCostColumnStyle } from '../constants/friendDetailConfig';
+import { ELEMENT_STYLES } from '../constants/friendDetailConfig';
 import { resolveBulletIconUrl, getPropertyIconUrl } from '../utils/friendDetailHelpers';
 import { normalizeBulletPropertyItem, formatBulletPropertyPreview } from '../utils/friendParsers';
 import { toCloudImageUrl, getBulletIconUrl } from '../utils/imageUtils';
 
+// Màu cột thanh P giống trong game (0P -> 1P -> 2P -> 3P)
+const getGamePBarColor = (pCost) => {
+  const val = Number(pCost) || 0;
+  if (val === 0) return 'bg-gradient-to-b from-[#FFFFFF] to-[#EAEAEA] text-[#5B5B5B] border-[#CCCCCC]';
+  if (val === 1) return 'bg-gradient-to-b from-[#FFD25A] to-[#F5A623] text-white border-[#D98A14]';
+  if (val === 2) return 'bg-gradient-to-b from-[#F5922E] to-[#E6631C] text-white border-[#C44D10]';
+  return 'bg-gradient-to-b from-[#EC4848] to-[#C82828] text-white border-[#9E1C1C]';
+};
+
+// Lớp SVG tạo hiệu ứng chấm bi halftone: trên hẹp, dưới rộng, khớp sát đường chéo
+const GameHalftoneOverlay = ({ isYin, elemColor }) => {
+  const rightBg = isYin ? '#0A2628' : '#E0F7F5';
+  const dotColor = isYin ? '#0A2628' : '#E0F7F5';
+
+  return (
+    <svg
+      className="pointer-events-none absolute right-0 top-0 bottom-0 h-full w-44 sm:w-52 select-none"
+      viewBox="0 0 200 64"
+      preserveAspectRatio="xMaxYMid slice"
+      aria-hidden="true"
+    >
+      {/* Nền đặc bên phải: cạnh trên hẹp (x=92), cạnh dưới rộng (x=78) */}
+      <polygon points="92,0 200,0 200,64 78,64" fill={rightBg} />
+      {/* Vạch dọc mảnh phân tách ô nhỏ sát mép phải */}
+      <line x1="184" y1="0" x2="184" y2="64" stroke="#18181B" strokeWidth="1.5" />
+
+      {/* Nhóm chấm bi nghiêng cùng chiều "/" với đường cắt */}
+      <g transform="skewX(-12) translate(8, 0)">
+        {[8, 22, 36, 50].map((y) => (
+          <circle key={`c1-${y}`} cx="42" cy={y} r="1.0" fill={dotColor} />
+        ))}
+        {[1, 15, 29, 43, 57].map((y) => (
+          <circle key={`c2-${y}`} cx="50" cy={y} r="1.7" fill={dotColor} />
+        ))}
+        {[8, 22, 36, 50].map((y) => (
+          <circle key={`c3-${y}`} cx="58" cy={y} r="2.6" fill={dotColor} />
+        ))}
+        {[1, 15, 29, 43, 57].map((y) => (
+          <circle key={`c4-${y}`} cx="66" cy={y} r="3.6" fill={dotColor} />
+        ))}
+        {[8, 22, 36, 50].map((y) => (
+          <circle key={`c5-${y}`} cx="74" cy={y} r="4.5" fill={dotColor} />
+        ))}
+
+        {[1, 15, 29, 43, 57].map((y) => (
+          <circle key={`r1-${y}`} cx="82" cy={y} r="3.5" fill={elemColor} opacity="0.95" />
+        ))}
+        {[8, 22, 36, 50].map((y) => (
+          <circle key={`r2-${y}`} cx="90" cy={y} r="2.4" fill={elemColor} opacity="0.85" />
+        ))}
+        {[1, 15, 29, 43, 57].map((y) => (
+          <circle key={`r3-${y}`} cx="99" cy={y} r="1.6" fill={elemColor} opacity="0.7" />
+        ))}
+        {[8, 22, 36, 50].map((y) => (
+          <circle key={`r4-${y}`} cx="110" cy={y} r="1.1" fill={elemColor} opacity="0.55" />
+        ))}
+        {[1, 15, 29, 43, 57].map((y) => (
+          <circle key={`r5-${y}`} cx="122" cy={y} r="0.8" fill={elemColor} opacity="0.4" />
+        ))}
+      </g>
+    </svg>
+  );
+};
+
 const BulletLineCard = ({
   bullet,
-  bIndex,
   effectMap,
   effectDict = [],
   lineShareObj = null,
@@ -38,248 +102,201 @@ const BulletLineCard = ({
   const rawBulletUrl = resolveBulletIconUrl(currentBulletType, effectMap);
   const bulletIconUrl = rawBulletUrl
     ? toCloudImageUrl(rawBulletUrl)
-    : getBulletIconUrl(currentBulletType);  const elemStyle = ELEMENT_STYLES[currentElement] || ELEMENT_STYLES.NO_ELEMENT;
+    : getBulletIconUrl(currentBulletType);
+
+  const elemStyle = ELEMENT_STYLES[currentElement] || ELEMENT_STYLES.NO_ELEMENT;
   const isYin = currentDamageType === 'YIN';
-  const pCostVal = bullet.p_cost ?? bullet.boost_cost ?? 0;
+  const pCostVal = Number(bullet.p_cost ?? bullet.boost_cost ?? 0);
+  const bulletCount = bullet.bullet_count ?? bullet.count ?? 1;
 
   const killersList = Array.isArray(bullet.killers)
     ? bullet.killers
     : typeof bullet.killers === 'string' && bullet.killers.trim()
-    ? bullet.killers
-        .split(',')
-        .map((k) => k.trim())
-        .filter(Boolean)
+    ? bullet.killers.split(',').map((k) => k.trim()).filter(Boolean)
     : [];
 
   const normalizedProps = (Array.isArray(bullet.properties) ? bullet.properties : []).map((prop) =>
     normalizeBulletPropertyItem(prop, effectDict)
   );
 
-  const isUpgraded = rebirthDiff && rebirthDiff.status !== 'UNCHANGED';
-  const isUnchangedInCompare = rebirthDiff && rebirthDiff.status === 'UNCHANGED';
-
   const hasSubDetails = killersList.length > 0 || normalizedProps.length > 0;
+  const isUnchangedInCompare = rebirthDiff && rebirthDiff.status === 'UNCHANGED';
+  const highlightOuter = Boolean(rebirthDiff?.hasInlineChange);
+
+  const pwrChanged = Boolean(rebirthDiff?.changedStats?.pwr);
+  const accChanged = Boolean(rebirthDiff?.changedStats?.acc);
+  const criChanged = Boolean(rebirthDiff?.changedStats?.cri);
+  const hasKillerChanged = (rebirthDiff?.addedKillers?.length || 0) > 0;
+  const changedPropsSet = new Set(rebirthDiff?.changedProps || []);
+
+  // Class dùng chung cho mục bị thay đổi (tông vàng đồng trầm, không neon)
+  const changedPillClass =
+    'bg-[#2B2216] text-[#E6C78A] ring-1 ring-[#C8A464] border border-[#C8A464]';
+  const normalPillClass = 'bg-black/45 text-white';
 
   return (
-    <div
-      className={`rounded-l-[28px] rounded-r-md transition-all ${
-        isUpgraded
-          ? 'ring-2 ring-[#FDE047] shadow-[0_0_18px_rgba(253,224,71,0.35)]'
-          : isUnchangedInCompare
-          ? 'opacity-70'
-          : ''
-      }`}
-    >
-      {/* Dải thông báo thay đổi khi Rebirth */}
-      {isUpgraded && Array.isArray(rebirthDiff.badges) && rebirthDiff.badges.length > 0 && (
-        <div className="bg-[#18131E] border-x-2 border-t-2 border-[#FDE047] rounded-tl-[24px] rounded-tr-md px-3 py-1 flex flex-wrap items-center gap-1.5">
-          <span className="text-[10px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#FDE047] text-[#111215]">
-            {rebirthDiff.status === 'ADDED' ? 'NEW' : 'UPGRADED'}
-          </span>
-          {rebirthDiff.badges.map((badgeText, idx) => (
-            <span
-              key={idx}
-              className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-[#2D1F36] text-[#FDE047] border border-[#C8A464]/70"
-            >
-              {badgeText}
-            </span>
-          ))}
-        </div>
-      )}
-
-      <div
-        style={{
-          backgroundColor: elemStyle.bgHex,
-          borderColor: isUpgraded ? '#FDE047' : elemStyle.borderHex,
-        }}
-        className={`${
-          isUpgraded ? 'rounded-bl-[28px] rounded-br-md border-x-2 border-b-2' : 'rounded-l-[28px] rounded-r-md border-2'
-        } shadow-md overflow-hidden flex items-stretch`}
-      >
-        {/* LEFT COLUMN: BULLET ICON */}
+    <div className={`transition-all ${isUnchangedInCompare ? 'opacity-65' : ''}`}>
+      {/* HÀNG THẺ BULLET LINE + CỘT P */}
+      <div className="flex items-stretch gap-1.5">
+        {/* THANH ĐẠN CHÍNH: Chỉ khoanh cả dòng khi đổi Inline / Killer */}
         <div
-          className={`${
-            compact ? 'w-14' : 'w-16 sm:w-20'
-          } self-stretch bg-black/20 border-r border-black/25 flex flex-col items-center justify-center px-1 py-1.5 shrink-0 select-none`}
+          style={{
+            backgroundColor: elemStyle.bgHex,
+            borderColor: highlightOuter ? '#C8A464' : '#18181B',
+          }}
+          className={`relative flex-1 min-w-0 rounded-l-full rounded-r-sm border-2 border-b-[4px] shadow-sm overflow-hidden flex items-center ${
+            highlightOuter ? 'ring-1 ring-[#C8A464]/80' : ''
+          }`}
         >
-          <div
-            className={`${
-              compact ? 'w-9 h-9' : 'w-11 h-11 sm:w-12 sm:h-12'
-            } rounded-xl bg-[#14161B]/80 border-2 border-white/75 shadow-[0_2px_8px_rgba(0,0,0,0.45)] flex items-center justify-center p-1 overflow-hidden`}
-          >
-            <img
-              src={bulletIconUrl}
-              alt={currentBulletType}
-              loading="lazy"
-              className="w-full h-full object-contain drop-shadow-[0_2px_3px_rgba(0,0,0,0.85)]"
-              onError={(e) => {
-                if (e.currentTarget.src.endsWith('.webp')) {
-                  e.currentTarget.src = e.currentTarget.src.replace(/\.webp$/i, '.png');
-                } else {
-                  e.currentTarget.style.display = 'none';
-                }
-              }}
-            />
-          </div>
-          <span
-            className={`mt-0.5 text-[8px] sm:text-[9px] font-black tracking-wider uppercase truncate max-w-full leading-tight ${
-              elemStyle.isLightBg ? 'text-[#1E2024]' : 'text-white/95'
-            }`}
-          >
-            {currentBulletType}
-          </span>
-        </div>
+          {/* Lớp halftone giống game */}
+          <GameHalftoneOverlay isYin={isYin} elemColor={elemStyle.bgHex} />
 
-        {/* CENTER COLUMN: STATS + KILLERS + PROPERTIES */}
-        <div className="flex-1 px-2.5 py-2 flex flex-col justify-center gap-1.5 min-w-0">
-          <div className="flex flex-wrap items-center gap-1.5">
+          {/* 1. ĐẦU TRÁI: ICON ĐẠN TRÒN VIỀN TRẮNG */}
+          <div className="relative z-10 shrink-0 pl-1.5 pr-2 py-1.5 flex items-center justify-center">
             <div
-              className={`w-10 h-7 rounded-lg flex flex-col items-center justify-center shrink-0 select-none ${
-                isYin
-                  ? 'bg-[#111215] text-white border border-[#111215] ring-1 ring-black/80 shadow-sm'
-                  : 'bg-white text-[#111215] border border-white ring-1 ring-white/80 shadow-sm'
-              }`}
+              className={`${
+                compact ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
+              } rounded-full bg-white border-[2.5px] border-[#1F2937] shadow-[0_2px_6px_rgba(0,0,0,0.5)] flex items-center justify-center p-1 overflow-hidden`}
             >
-              <span className="text-[9px] font-black tracking-wider leading-none">
-                {isYin ? 'YIN' : 'YANG'}
-              </span>
-              <span
-                className={`mt-0.5 w-3.5 h-0.5 rounded-full ${isYin ? 'bg-white' : 'bg-[#111215]'}`}
+              <img
+                src={bulletIconUrl}
+                alt={currentBulletType}
+                title={currentBulletType}
+                loading="lazy"
+                className="w-full h-full object-contain"
+                onError={(e) => {
+                  if (e.currentTarget.src.endsWith('.webp')) {
+                    e.currentTarget.src = e.currentTarget.src.replace(/\.webp$/i, '.png');
+                  } else {
+                    e.currentTarget.style.display = 'none';
+                  }
+                }}
               />
             </div>
+          </div>
 
-            <div className="flex flex-wrap items-center gap-1">
-              <div className="inline-flex items-center rounded-full overflow-hidden border border-[#2C3E4C] shadow-sm bg-[#FAF6EC]">
-                <span className="bg-[#3B596E] text-white text-[9px] font-extrabold px-1.5 py-0.5 tracking-wide">
-                  PWR
+          {/* 2. GIỮA: CHỈ SỐ DÒNG TRÊN + ICON KILLER/PROPERTY DÒNG DƯỚI */}
+          <div className="relative z-10 flex-1 min-w-0 py-1.5 pr-2 flex flex-col justify-center gap-1">
+            {/* Dòng 1: PWR / ACC / CRI + % DMG */}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <div className="flex flex-wrap items-center gap-1 text-[10px] font-extrabold tabular-nums">
+                <span
+                  className={`px-1.5 py-0.5 rounded-full backdrop-blur-[1px] ${
+                    pwrChanged ? changedPillClass : normalPillClass
+                  }`}
+                >
+                  PWR {bullet.power ?? bullet.pwr ?? 0}
                 </span>
-                <span className="px-2 py-0.5 text-[#1D3547] font-extrabold text-[11px] tabular-nums">
-                  {bullet.power ?? bullet.pwr ?? 0}
+                <span
+                  className={`px-1.5 py-0.5 rounded-full backdrop-blur-[1px] ${
+                    accChanged ? changedPillClass : normalPillClass
+                  }`}
+                >
+                  ACC {bullet.accuracy ?? bullet.acc ?? 80}%
+                </span>
+                <span
+                  className={`px-1.5 py-0.5 rounded-full backdrop-blur-[1px] ${
+                    criChanged ? changedPillClass : normalPillClass
+                  }`}
+                >
+                  CRI {bullet.crit_rate ?? bullet.crit ?? bullet.cri ?? 0}%
                 </span>
               </div>
 
-              <div className="inline-flex items-center rounded-full overflow-hidden border border-[#2C3E4C] shadow-sm bg-[#FAF6EC]">
-                <span className="bg-[#3B596E] text-white text-[9px] font-extrabold px-1.5 py-0.5 tracking-wide">
-                  ACC
-                </span>
-                <span className="px-2 py-0.5 text-[#1D3547] font-extrabold text-[11px] tabular-nums">
-                  {bullet.accuracy ?? bullet.acc ?? 80}%
-                </span>
-              </div>
-
-              <div className="inline-flex items-center rounded-full overflow-hidden border border-[#2C3E4C] shadow-sm bg-[#FAF6EC]">
-                <span className="bg-[#3B596E] text-white text-[9px] font-extrabold px-1.5 py-0.5 tracking-wide">
-                  CRI
-                </span>
-                <span className="px-2 py-0.5 text-[#1D3547] font-extrabold text-[11px] tabular-nums">
-                  {bullet.crit_rate ?? bullet.crit ?? bullet.cri ?? 0}%
-                </span>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1 ml-auto">
               {lineShareObj && (
                 <span
                   title={`Contributes ${lineShareObj.share_percent}% of total damage (${modeBadgeLabel})`}
-                  className="text-[10px] font-black px-2 py-0.5 rounded-full bg-[#111215]/90 text-[#FDE047] border border-[#C8A464]/85 shadow-sm tabular-nums"
+                  className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-[#111215]/85 text-[#E6C78A] border border-[#C8A464]/80 tabular-nums"
                 >
                   {lineShareObj.share_percent}% DMG
                 </span>
               )}
-
-              <span
-                className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${elemStyle.badgeClass}`}
-              >
-                L{bIndex + 1} · {currentElement.replace('_', ' ')}
-              </span>
             </div>
+
+            {/* Dòng 2: Icon Killer + Properties xếp ngang sát nhau */}
+            {hasSubDetails && (
+              <div className="flex flex-wrap items-center gap-1">
+                {killersList.length > 0 && (
+                  <div
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border ${
+                      hasKillerChanged
+                        ? 'bg-[#2B2216] text-[#E6C78A] border-[#C8A464] ring-1 ring-[#C8A464]'
+                        : 'bg-black/50 text-white border-white/20'
+                    }`}
+                  >
+                    <img
+                      src={toCloudImageUrl('/image/inline/Killer.png')}
+                      alt="Killer"
+                      title="Killer"
+                      className="w-3.5 h-3.5 object-contain shrink-0"
+                    />
+                    <span className="text-[10px] font-bold leading-none">
+                      {killersList.join(', ')}
+                    </span>
+                  </div>
+                )}
+
+                {normalizedProps.map((item, pIdx) => {
+                  const iconSrc = getPropertyIconUrl(item, effectMap, effectDict);
+                  const previewText =
+                    item.property_text || formatBulletPropertyPreview(item, effectDict);
+                  const isPropChanged = changedPropsSet.has((previewText || '').trim());
+
+                  return (
+                    <div
+                      key={pIdx}
+                      title={previewText}
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border ${
+                        isPropChanged
+                          ? 'bg-[#2B2216] text-[#E6C78A] border-[#C8A464] ring-1 ring-[#C8A464]'
+                          : 'bg-black/50 text-[#F3ECDC] border-white/20'
+                      }`}
+                    >
+                      {iconSrc && (
+                        <img
+                          src={iconSrc}
+                          alt={item.property_code}
+                          loading="lazy"
+                          onError={(e) => {
+                            e.currentTarget.style.display = 'none';
+                          }}
+                          className="w-3.5 h-3.5 object-contain shrink-0"
+                        />
+                      )}
+                      {!compact && (
+                        <span className="text-[10px] font-semibold leading-none">
+                          {previewText}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
-          {hasSubDetails && (
-            <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-black/20">
-              {killersList.length > 0 && (
-                <div className="inline-flex flex-wrap items-center gap-1 mr-1">
-                  <span className="inline-flex items-center justify-center bg-[#16181D]/90 border border-white/30 px-1.5 py-0.5 rounded shrink-0">
-                   <img
-  src={toCloudImageUrl('/image/inline/Killer.png')}
-  alt="Killer"
-  title="Killer"
-  className="w-3 h-3 object-contain"
-/>
-                  </span>
-                  {killersList.map((k, kIdx) => (
-                    <span
-                      key={kIdx}
-                      className="text-[10px] font-bold bg-[#16181D]/90 text-white border border-white/30 px-1.5 py-0.5 rounded leading-tight"
-                    >
-                      {k}
-                    </span>
-                  ))}
-                </div>
-              )}
-
-              {normalizedProps.map((item, pIdx) => {
-                const iconSrc = getPropertyIconUrl(item, effectMap, effectDict);
-                const previewText =
-                  item.property_text || formatBulletPropertyPreview(item, effectDict);
-
-                return (
-                  <div
-                    key={pIdx}
-                    className="inline-flex items-center gap-1 bg-[#121318]/90 text-[#F3ECDC] px-1.5 py-0.5 rounded border border-white/25 shadow-sm"
-                  >
-                    {iconSrc && (
-                      <img
-                        src={iconSrc}
-                        alt={item.property_code}
-                        loading="lazy"
-                        onError={(e) => {
-                          e.currentTarget.style.display = 'none';
-                        }}
-                        className="w-3.5 h-3.5 object-contain shrink-0"
-                      />
-                    )}
-                    <span className="text-[10px] font-semibold leading-tight">{previewText}</span>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+          {/* 3. PHẢI: SỐ LƯỢNG ĐẠN LỚN CÓ VIỀN GIỐNG GAME */}
+          <div className="relative z-10 shrink-0 pr-5 pl-1 flex items-center justify-end min-w-[68px] select-none">
+            <span
+              style={{
+                WebkitTextStroke: '1.5px #1E293B',
+                paintOrder: 'stroke fill',
+              }}
+              className="font-sans font-black text-xl sm:text-2xl tracking-tight tabular-nums leading-none text-white drop-shadow-[0_1px_0_rgba(0,0,0,0.65)]"
+            >
+              x{bulletCount}
+            </span>
+          </div>
         </div>
 
-        {/* RIGHT COLUMN: COUNT & P COST */}
-        <div className="flex items-stretch shrink-0 border-l-2 border-black/40">
-          <div
-            className={`${
-              compact ? 'w-11' : 'w-12 sm:w-14'
-            } flex flex-col items-center justify-center px-1 border-r-2 transition-colors ${
-              isYin
-                ? 'bg-[#111215] text-white border-[#111215]'
-                : 'bg-white text-[#111215] border-white'
-            }`}
-          >
-            <span
-              className={`text-[8px] font-bold uppercase leading-none mb-0.5 ${
-                isYin ? 'text-neutral-400' : 'text-neutral-500'
-              }`}
-            >
-              Count
-            </span>
-            <span className="font-serif font-extrabold text-xs">
-              x{bullet.bullet_count ?? bullet.count ?? 1}
-            </span>
-          </div>
-
-          <div
-            className={`${
-              compact ? 'w-8' : 'w-9 sm:w-10'
-            } flex flex-col items-center justify-center px-1 ${getPCostColumnStyle(pCostVal)}`}
-          >
-            <span className="text-[8px] font-extrabold uppercase opacity-80 leading-none mb-0.5">
-              P
-            </span>
-            <span className="font-extrabold text-xs">{pCostVal}</span>
-          </div>
+        {/* CỘT THANH P BÊN PHẢI GIỐNG GAME */}
+        <div
+          title={`Boost Cost: ${pCostVal}P`}
+          className={`w-7 sm:w-8 shrink-0 rounded-md border flex flex-col items-center justify-center shadow-sm select-none ${getGamePBarColor(
+            pCostVal
+          )}`}
+        >
+          <span className="text-[10px] font-black leading-none">{pCostVal}P</span>
         </div>
       </div>
     </div>

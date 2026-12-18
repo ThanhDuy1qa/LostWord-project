@@ -30,6 +30,7 @@ const FriendSelectInput = ({
   size = 'md', // 'sm' | 'md'
   onSelect,
   onClear,
+  onSearchChange,
 }) => {
   const [query, setQuery] = useState('');
   const [isOpen, setIsOpen] = useState(false);
@@ -42,21 +43,39 @@ const FriendSelectInput = ({
     [friendList, value, valueKey]
   );
 
-  const filteredOptions = useMemo(
-    () => filterFriendsByQuery(friendList, query, 25).map(resolveFriendMeta),
-    [friendList, query]
-  );
+  const filteredOptions = useMemo(() => {
+  const term = query.trim().toLowerCase();
+  if (!term) return friendList.slice(0, 25).map(resolveFriendMeta);
+
+  const searchWords = term.split(/\s+/).filter(Boolean);
+  const results = [];
+
+  for (let i = 0; i < friendList.length; i++) {
+    const f = friendList[i];
+    const meta = resolveFriendMeta(f);
+    const searchKey = `${meta.universe || ''} ${meta.name || ''} ${f.code || ''}`.toLowerCase();
+
+    if (searchWords.every((word) => searchKey.includes(word))) {
+      results.push(meta);
+      if (results.length >= 25) break;
+    }
+  }
+  return results;
+}, [friendList, query]);
 
   useEffect(() => {
-    const handleClickOutside = (e) => {
-      if (wrapperRef.current && !wrapperRef.current.contains(e.target)) {
-        setIsOpen(false);
+  const handleClickOutside = (e) => {
+    if (wrapperRef.current && !wrapperRef.current.contains(e.target)) {
+      setIsOpen(false);
+      // Nếu KHÔNG dùng onSearchChange (các form chọn nhân vật thường) thì mới xóa query
+      if (!onSearchChange) {
         setQuery('');
       }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+    }
+  };
+  document.addEventListener('mousedown', handleClickOutside);
+  return () => document.removeEventListener('mousedown', handleClickOutside);
+}, [onSearchChange]);
 
   const handleSelectItem = (meta) => {
     if (!meta) return;
@@ -93,7 +112,7 @@ const FriendSelectInput = ({
     }
   };
 
-  const heightClass = size === 'sm' ? 'h-7 text-xs' : 'h-8 text-xs';
+  const heightClass = size === 'lg' ? 'h-12 text-base' : 'h-8 text-xs';
 
   return (
     <div ref={wrapperRef} className="relative flex-1 min-w-[190px]">
@@ -116,7 +135,7 @@ const FriendSelectInput = ({
             )}
             <span className="font-bold text-[#EDE6D6] truncate">{selectedMeta.name}</span>
             {selectedMeta.universe && (
-              <span className={`text-[10px] font-bold px-1.5 py-0.2 rounded border shrink-0 ${theme.badge}`}>
+              <span className={`text-xs px-2 py-0.5 font-bold px-1.5 py-0.2 rounded border shrink-0 ${theme.badge}`}>
                 {selectedMeta.universe}
               </span>
             )}
@@ -144,9 +163,11 @@ const FriendSelectInput = ({
             setHighlightIdx(0);
           }}
           onChange={(e) => {
-            setQuery(e.target.value);
+            const val = e.target.value;
+            setQuery(val);
             setIsOpen(true);
             setHighlightIdx(0);
+            onSearchChange?.(val); // <-- GỬI TỪ KHÓA LÊN FriendList NGAY LẬP TỨC
           }}
           onKeyDown={handleKeyDown}
           placeholder={selectedMeta ? `${selectedMeta.name} (${selectedMeta.universe})` : placeholder}
@@ -167,7 +188,7 @@ const FriendSelectInput = ({
                 type="button"
                 onMouseEnter={() => setHighlightIdx(idx)}
                 onClick={() => handleSelectItem(meta)}
-                className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs transition-colors ${
+                className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 text-left text-sm transition-colors ${
                   idx === highlightIdx ? theme.activeRow : 'text-[#DFD5C0] hover:bg-[#1E1B17]'
                 }`}
               >
@@ -176,7 +197,7 @@ const FriendSelectInput = ({
                     <img
                       src={meta.avatarUrl}
                       alt={meta.name}
-                      className="w-6 h-6 rounded object-cover shrink-0 bg-black/50"
+                      className="w-9 h-9 rounded object-cover shrink-0 bg-black/50"
                       onError={(e) => { e.currentTarget.style.display = 'none'; }}
                     />
                   )}

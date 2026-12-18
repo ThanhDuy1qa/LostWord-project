@@ -313,13 +313,13 @@ const ManageCharacters = () => {
 
         {/* Search, Filter & Add Bar */}
         <div className="flex flex-col sm:flex-row gap-3 bg-[#141210] p-4 rounded-xl border border-[#3B332A] shadow-lg">
-          <FriendSelectInput
-            enableDropdown={false}
-            value={searchTerm}
-            onChange={setSearchTerm}
-            placeholder="Search by Name or Universe (e.g., B3 Toyohime)..."
-            className="flex-grow"
-          />
+          <input
+  type="text"
+  value={searchTerm}
+  onChange={(e) => setSearchTerm(e.target.value)}
+  placeholder="Search by Name or Universe (e.g., B3 Toyohime)..."
+  className="flex-grow bg-[#1C1A17] border border-[#453C31] focus:border-[#C8A464] text-[#EDE6D6] placeholder-[#7D7260] text-sm rounded-lg px-3.5 py-2 outline-none transition-colors"
+/>
 
           <select
             value={filterStatus}

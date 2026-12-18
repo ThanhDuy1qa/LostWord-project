@@ -5,8 +5,8 @@ const {
   getEffectDictionary, getStoryCardEffects, getStoryCardStats, getStoryCardById
 } = require('../controllers/storyCardController');
 
-// Destructuring đúng tên hàm và đúng tên file caculatorController
-const { getStoryCardBestUsers } = require('../controllers/caculatorController');
+// Destructuring đúng tên hàm và đúng tên file calculatorController
+const { getStoryCardBestUsers } = require('../controllers/calculatorController');
 
 // 1. CÁC ROUTE TĨNH PHẢI NẰM TRÊN CÙNG
 router.get('/dictionary/effects', getEffectDictionary);
