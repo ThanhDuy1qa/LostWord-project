@@ -1,15 +1,14 @@
 /**
- * Script import dữ liệu nhân vật (hỗ trợ tự động chờ khi mất mạng & chạy tiếp khi có mạng):
- * 1. Lần chạy mới: Xóa sạch 11 bảng chi tiết + xóa các bản ghi Rebirth (is_rebirth = 1) trong bảng friend.
- * 2. Lưu checkpoint từng file vào scripts/.import_checkpoint.json để nếu rớt mạng hoặc ngắt ngang,
- *    chỉ cần có mạng lại là tự động chạy tiếp từ file đang dở (không chạy lại từ đầu).
- * 3. Hỗ trợ đầy đủ token ký tự đặc biệt viết liền trên mã vũ trụ (amp, ae, int, gteq, lteq, gtgt, ltlt,
- *    gt, lt, eq, td, qt, hs, sc, .min, AA), biệt danh (Orin, Flan) và nhân vật trùng vũ trụ.
- * 4. Khi hoàn tất 100%, tự động xóa file checkpoint.
+ * Script import dữ liệu nhân vật (hỗ trợ TiDB Cloud Starter / MySQL, tự động retry khi mất mạng):
+ * 1. Lần chạy mới (--reset): Xóa sạch 11 bảng chi tiết + xóa các bản ghi Rebirth (is_rebirth = 1) trong bảng friend.
+ * 2. Nạp thật effectTextParser.js & friendDetailConfig.js để parse chuẩn Skill / Ability / Passives / Bullet Properties.
+ * 3. Sửa lỗi khớp các nhân vật có dấu ';' trong mã vũ trụ (VD: B1;1, B1sc1, _semi_).
+ * 4. Lưu checkpoint từng file vào scripts/.import_checkpoint.json để tự resume nếu rớt mạng.
+ * 5. Khi hoàn tất 100%, tự động xóa file checkpoint.
  *
  * Cách chạy (tại thư mục backend):
+ *   node scripts/bulkImportFriends.js --reset  -> Xóa dữ liệu cũ + checkpoint cũ và chạy lại từ đầu
  *   node scripts/bulkImportFriends.js          -> Chạy bình thường (tự resume nếu lần trước đang dở)
- *   node scripts/bulkImportFriends.js --reset  -> Xóa checkpoint cũ và chạy lại từ đầu
  */
 
 const fs = require('fs');
@@ -20,6 +19,8 @@ const pool = require('../config/db');
 
 const JSON_DATA_DIR = path.join(__dirname, '../../frontend/src/data/data_characters');
 const PARSERS_PATH = path.join(__dirname, '../../frontend/src/utils/friendParsers.js');
+const EFFECT_PARSER_PATH = path.join(__dirname, '../../frontend/src/utils/effectTextParser.js');
+const CONFIG_PATH = path.join(__dirname, '../../frontend/src/constants/friendDetailConfig.js');
 const CHECKPOINT_PATH = path.join(__dirname, '.import_checkpoint.json');
 
 // =========================================================================
@@ -60,29 +61,23 @@ function isTransientNetworkError(err) {
   );
 }
 
-/**
- * Chờ cho tới khi kết nối MySQL hoạt động trở lại
- */
 async function waitForDatabaseRecovery() {
   let attempt = 0;
   while (true) {
     attempt++;
     try {
       await pool.query('SELECT 1');
-      console.log(`🟢 Đã có mạng & kết nối lại MySQL thành công (sau ${attempt} lần thử)! Tiếp tục chạy...`);
+      console.log(`🟢 Đã có mạng & kết nối lại MySQL/TiDB thành công (sau ${attempt} lần thử)! Tiếp tục chạy...`);
       return;
     } catch (pingErr) {
       if (attempt === 1 || attempt % 5 === 0) {
-        console.log(`🟠 Mất mạng / mất kết nối MySQL (lần thử #${attempt}: ${pingErr.code || pingErr.message}). Đang chờ 3s...`);
+        console.log(`🟠 Mất mạng / mất kết nối DB (lần thử #${attempt}: ${pingErr.code || pingErr.message}). Đang chờ 3s...`);
       }
       await sleep(3000);
     }
   }
 }
 
-/**
- * Thực thi 1 thao tác DB có tự động retry vô hạn nếu lỗi do mất mạng
- */
 async function withRetry(taskFn, label = 'DB operation') {
   while (true) {
     try {
@@ -121,15 +116,14 @@ async function saveCheckpoint(state) {
 }
 
 // =========================================================================
-// 1. NẠP TRỰC TIẾP ES MODULE friendParsers.js TRONG NODE.JS
+// 1. NẠP TRỰC TIẾP CÁC ES MODULE THẬT (KHÔNG MOCK RỖNG) TRONG NODE.JS
 // =========================================================================
-function loadFriendParsers() {
-  let code = fs.readFileSync(PARSERS_PATH, 'utf-8');
+function loadEsModule(filePath, extraGlobals = {}) {
+  let code = fs.readFileSync(filePath, 'utf-8');
 
-  code = code.replace(
-    /import\s+\{\s*getFriendDisplayUrl\s*\}\s+from\s+['"][^'"]+['"];?/g,
-    'const getFriendDisplayUrl = (img) => img || "";'
-  );
+  // Loại bỏ các câu lệnh import/export block để không lỗi trong Node vm
+  code = code.replace(/import\s+[\s\S]*?from\s+['"][^'"]+['"];?/g, '');
+  code = code.replace(/export\s+\{[\s\S]*?\};?/g, '');
 
   const exportedNames = [];
   code = code.replace(/export\s+const\s+([a-zA-Z0-9_$]+)\s*=/g, (_, name) => {
@@ -159,6 +153,7 @@ function loadFriendParsers() {
     parseInt,
     parseFloat,
     isNaN,
+    ...extraGlobals,
   };
 
   vm.createContext(sandbox);
@@ -166,46 +161,93 @@ function loadFriendParsers() {
   return sandbox.module.exports;
 }
 
-// =========================================================================
-// 2. CÁC HÀM CHUẨN HÓA DỮ LIỆU DB & GIẢI MÃ KÝ TỰ ĐẶC BIỆT
-// =========================================================================
+function loadFriendParsers() {
+  // Mock các hàm từ imageUtils.js mà friendDetailConfig.js gọi ở top-level
+  const imageUtilsMock = {
+    toCloudImageUrl: (u) => u || '',
+    getRebirthIconUrl: () => '',
+    getFriendDisplayUrl: (img) => img || '',
+  };
 
-// Giải mã riêng cho MÃ VŨ TRỤ (code) để hỗ trợ token viết liền (A10amp, C3gteq, B1sc1...)
-// mà không làm hỏng tên nhân vật như "Star"
+  // 1. Nạp friendDetailConfig.js
+  let SCALING_CODES = new Set(['RESONANCE', 'TEAMWORK', 'SHOWTIME', 'BUDDIES']);
+  let RECURRING_CODES = new Set(['BARRIER_ADD', 'HP_RECOVERY', 'SPIRIT_POWER_UP', 'UNBIND']);
+  let NO_VALUE_CODES = new Set([
+    'QUICK', 'CHARGE',
+    'WEAKNESS_EARTH', 'WEAKNESS_FIRE', 'WEAKNESS_METAL', 'WEAKNESS_MOON',
+    'WEAKNESS_STAR', 'WEAKNESS_SUN', 'WEAKNESS_WATER', 'WEAKNESS_WOOD',
+  ]);
+
+  if (fs.existsSync(CONFIG_PATH)) {
+    const configMod = loadEsModule(CONFIG_PATH, imageUtilsMock);
+    if (configMod.SCALING_CODES) SCALING_CODES = configMod.SCALING_CODES;
+    if (configMod.RECURRING_CODES) RECURRING_CODES = configMod.RECURRING_CODES;
+    if (configMod.NO_VALUE_CODES) NO_VALUE_CODES = configMod.NO_VALUE_CODES;
+  }
+
+  // 2. Nạp thật effectTextParser.js
+  const effectParserMod = loadEsModule(EFFECT_PARSER_PATH, {
+    ...imageUtilsMock,
+    SCALING_CODES,
+    RECURRING_CODES,
+    NO_VALUE_CODES,
+  });
+
+  // 3. Nạp thật friendParsers.js với các hàm phân tích thật từ effectTextParser.js
+  return loadEsModule(PARSERS_PATH, {
+    ...imageUtilsMock,
+    SCALING_CODES,
+    RECURRING_CODES,
+    NO_VALUE_CODES,
+    computeIsRecurring: effectParserMod.computeIsRecurring,
+    inferEffectCode: effectParserMod.inferEffectCode,
+    matchDictItem: effectParserMod.matchDictItem,
+    parseSkillEffectItems: effectParserMod.parseSkillEffectItems,
+    parseAbilityItem: effectParserMod.parseAbilityItem,
+    parsePassiveItem: effectParserMod.parsePassiveItem,
+  });
+}
+
+// =========================================================================
+// 2. CÁC HÀM CHUẨN HÓA DỮ LIỆU DB & GIẢI MÃ KÝ TỰ ĐẶC BIỆT (ĐÃ SỬA LỖI ';')
+// =========================================================================
 const decodeUniverseCode = (rawCode = '') => {
   const s = String(rawCode || '').trim();
   if (/^AA$/i.test(s)) return 'A&A';
 
   return s
-    .replace(/\.min(?=\d)/gi, '-')   // D8.min5 -> D8-5
-    .replace(/ltlt/gi, '≪')          // C8ltlt -> C8≪
-    .replace(/gtgt/gi, '≫')          // C3gtgt -> C3≫
-    .replace(/lteq/gi, '≦')          // C3lteq -> C3≦
-    .replace(/gteq/gi, '≧')          // C3gteq -> C3≧
-    .replace(/int/gi, '∫')           // C3int -> C3∫
-    .replace(/ae/gi, 'æ')            // A16ae -> A16æ
-    .replace(/amp/gi, '&')           // A10amp -> A10&
-    .replace(/td/gi, '~')            // C3td -> C3~
-    .replace(/eq/gi, '=')            // C5eq -> C5=
-    .replace(/qt/gi, "'")            // C3qt -> C3'
-    .replace(/lt/gi, '<')            // C3lt -> C3<
-    .replace(/gt/gi, '>')            // C5gt -> C5>
-    .replace(/hs$/i, '#')            // Cb3hs -> Cb3#
-    .replace(/sc(?=\d+)/gi, ';')     // B1sc1 -> B1;1
+    .replace(/\.min(?=\d)/gi, '-')      // D8.min5 -> D8-5
+    .replace(/ltlt/gi, '≪')             // C8ltlt -> C8≪
+    .replace(/gtgt/gi, '≫')             // C3gtgt -> C3≫
+    .replace(/lteq/gi, '≦')             // C3lteq -> C3≦
+    .replace(/gteq/gi, '≧')             // C3gteq -> C3≧
+    .replace(/int/gi, '∫')              // C3int -> C3∫
+    .replace(/ae/gi, 'æ')               // A16ae -> A16æ
+    .replace(/amp/gi, '&')              // A10amp -> A10&
+    .replace(/td/gi, '~')               // C3td -> C3~
+    .replace(/eq/gi, '=')               // C5eq -> C5=
+    .replace(/qt/gi, "'")               // C3qt -> C3'
+    .replace(/lt/gi, '<')               // C3lt -> C3<
+    .replace(/gt/gi, '>')               // C5gt -> C5>
+    .replace(/hs$/i, '#')               // Cb3hs -> Cb3#
+    .replace(/_semi_/gi, ';')           // B1_semi_1 -> B1;1
+    .replace(/semi/gi, ';')             // B1semi1 -> B1;1
+    .replace(/sc(?=\d+|[a-z]*$)/gi, ';') // B1sc1, C3sc -> B1;1, C3;
+    .replace(/%3b/gi, ';')              // URL encoded ';'
+    .replace(/&#59;/gi, ';')            // HTML entity ';'
     .replace(/_hash_/gi, '#')
     .replace(/_qmark_/gi, '?')
     .replace(/_excl_/gi, '!')
     .replace(/_colon_/gi, ':')
-    .replace(/_semi_/gi, ';')
     .replace(/_lt_/gi, '<')
     .replace(/_gt_/gi, '>')
     .replace(/_star_/gi, '*')
     .replace(/_quote_/gi, '"')
     .replace(/_pipe_/gi, '|')
-    .replace(/_slash_/gi, '/');
+    .replace(/_slash_/gi, '/')
+    .replace(/\s+/g, '');
 };
 
-// Giải mã riêng cho TÊN NHÂN VẬT (chỉ thay các token có dấu _ bao quanh)
 const decodeCharacterName = (rawName = '') =>
   String(rawName || '')
     .replace(/_hash_/gi, '#')
@@ -222,7 +264,6 @@ const decodeCharacterName = (rawName = '') =>
     .replace(/__+/g, '_')
     .trim();
 
-// Bảng quy đổi biệt danh ngắn trong tên file JSON sang tên chuẩn trong DB
 const NAME_ALIASES = {
   orin: 'rin kaenbyou',
   flan: 'flandre scarlet',
@@ -244,11 +285,13 @@ const normalizeNameKey = (name = '') => {
   return NAME_ALIASES[cleaned] || cleaned;
 };
 
+// Giữ nguyên dấu ';' sau khi đã decode để khớp chính xác (VD: b1;1 === b1;1)
 const normalizeCodeKey = (code = '') =>
   decodeUniverseCode(code)
     .trim()
     .toLowerCase()
-    .replace(/^_+|_+$/g, '');
+    .replace(/^_+|_+$/g, '')
+    .replace(/\s+/g, '');
 
 const normalizeTarget = (raw) => {
   const upper = String(raw || '').trim().toUpperCase();
@@ -436,7 +479,7 @@ const safeFloat = (val, def = 0) => {
 };
 
 // =========================================================================
-// 3. DỌN DẸP & LƯU CHI TIẾT 1 NHÂN VẬT (IDEMPOTENT - AN TOÀN KHI RETRY)
+// 3. DỌN DẸP & LƯU CHI TIẾT 1 NHÂN VẬT
 // =========================================================================
 async function clearSingleFriendDetails(conn, friendId) {
   const [scRows] = await conn.query('SELECT spellcard_id FROM spellcard WHERE friend_id = ?', [friendId]);
@@ -787,14 +830,14 @@ async function saveCharacterDetails(conn, friendId, apiPayload, validCodesSet, b
 }
 
 // =========================================================================
-// 4. LUỒNG CHÍNH (HỖ TRỢ RESUME KHI RỚT MẠNG)
+// 4. LUỒNG CHÍNH
 // =========================================================================
 async function runBatchImport() {
   const forceReset = process.argv.includes('--reset');
   const checkpoint = await loadCheckpoint(forceReset);
   const completedSet = new Set(checkpoint.completedFiles);
 
-  console.log('⏳ Đang nạp bộ phân tích từ friendParsers.js...');
+  console.log('⏳ Đang nạp bộ phân tích từ friendParsers.js & effectTextParser.js...');
   const { mapApiToState, mapStateToApi } = loadFriendParsers();
 
   console.log(`📂 Đang đọc thư mục JSON: ${JSON_DATA_DIR}`);
@@ -850,7 +893,7 @@ async function runBatchImport() {
   parsedFiles.sort((a, b) => Number(a.isRebirth) - Number(b.isRebirth));
 
   try {
-    // 1. Lấy từ điển effect & bullet_property_dict (có auto-retry nếu mất mạng)
+    // 1. Lấy từ điển effect & bullet_property_dict
     const [effectRows, propRows] = await withRetry(async () => {
       const [[eff], [prop]] = await Promise.all([
         pool.query('SELECT effect_code, effect_name, effect_group FROM effect'),
@@ -867,13 +910,12 @@ async function runBatchImport() {
     const bulletPropByCode = new Map();
     propRows.forEach((r) => bulletPropByCode.set(String(r.property_code).toUpperCase(), r));
 
-    // 2. Dọn dẹp dữ liệu cũ (chỉ chạy 1 lần ở đầu phiên; nếu đang resume thì bỏ qua bước này)
+    // 2. Xóa các bản Rebirth cũ & làm sạch 11 bảng chi tiết (chỉ chạy 1 lần ở đầu phiên)
     if (!checkpoint.cleaned) {
       await withRetry(async () => {
         console.log('🧹 Đang xóa dữ liệu chi tiết cũ và các bản Rebirth cũ...');
         const conn = await pool.getConnection();
         try {
-          await conn.query('SET SQL_SAFE_UPDATES = 0');
           await conn.query('DELETE FROM bulletproperty');
           await conn.query('DELETE FROM bulletkiller');
           await conn.query('DELETE FROM bulletline');
@@ -959,16 +1001,39 @@ async function runBatchImport() {
 
     let normalSuccess = 0;
     let rebirthSuccess = 0;
+    let createdBaseCount = 0;
     let resumedSkipped = 0;
-    const skippedFiles = [];
 
     for (let idx = 0; idx < parsedFiles.length; idx++) {
       const item = parsedFiles[idx];
-      const baseFriend = findBaseFriend(item);
+      let baseFriend = findBaseFriend(item);
 
+      // Nếu trong bảng friend chưa có bản gốc (bao gồm các nhân vật có dấu ';'), tự động thêm mới
       if (!baseFriend) {
-        skippedFiles.push(`${item.fileName} (Universe: ${item.universe}, Name: ${item.cleanName})`);
-        continue;
+        const canonicalUniverse = item.universe || 'UNKNOWN';
+        const canonicalName = item.cleanName || item.baseFileName;
+        const role = item.jsonData.role || 'Attack';
+        const rarity = item.jsonData.rarity_code || 'GENERAL';
+
+        const created = await withRetry(async () => {
+          const [insRes] = await pool.query(
+            `INSERT INTO friend (name, rarity_code, universe, role, image_url, sort_order, is_rebirth, base_friend_id)
+             VALUES (?, ?, ?, ?, '', 999, 0, NULL)`,
+            [canonicalName, rarity, canonicalUniverse, role]
+          );
+          return {
+            friend_id: insRes.insertId,
+            name: canonicalName,
+            universe: canonicalUniverse,
+            role,
+            rarity_code: rarity,
+            image_url: '',
+          };
+        }, `Tạo gốc ${canonicalUniverse} ${canonicalName}`);
+
+        baseFriend = created;
+        baseFriends.push(created);
+        createdBaseCount++;
       }
 
       if (!item.isRebirth) {
@@ -1067,7 +1132,7 @@ async function runBatchImport() {
         normalSuccess++;
       }
 
-      const totalDone = completedSet.size + skippedFiles.length;
+      const totalDone = completedSet.size;
       if (totalDone % 25 === 0 || totalDone === parsedFiles.length) {
         console.log(`⏳ Tiến độ: ${totalDone}/${parsedFiles.length} file...`);
       }
@@ -1082,13 +1147,9 @@ async function runBatchImport() {
     if (resumedSkipped > 0) {
       console.log(`   - Bỏ qua (đã xong ở phiên trước): ${resumedSkipped}`);
     }
+    console.log(`   - Bản gốc tự động tạo mới: ${createdBaseCount}`);
     console.log(`   - Bản thường đã cập nhật : ${normalSuccess}`);
     console.log(`   - Bản Rebirth đã tạo mới : ${rebirthSuccess}`);
-    console.log(`   - File bỏ qua (chưa có gốc trong DB): ${skippedFiles.length}`);
-    if (skippedFiles.length > 0) {
-      console.log('⚠️ Danh sách file chưa có bản gốc trong bảng friend:');
-      skippedFiles.forEach((f) => console.log(`     • ${f}`));
-    }
     console.log('========================================\n');
   } catch (err) {
     console.error('❌ Lỗi nghiêm trọng (không phải lỗi mất mạng):', err);

@@ -134,33 +134,44 @@ export const useEditStoryCard = () => {
     return () => controller.abort();
   }, [id, allCardsList]);
 
-  const applyCardData = useCallback((matched) => {
+ const applyCardData = useCallback((matched) => {
     if (!matched) return false;
 
-    setFormData(prev => ({ 
-      ...prev, 
+    setFormData(prev => ({
+      ...prev,
       rarity: matched.rarity || prev.rarity,
-      type: matched.type || prev.type 
+      type: matched.type || prev.type
     }));
 
     if (matched.stat1) setStat1(matched.stat1);
     if (matched.stat2) setStat2(matched.stat2);
 
     if (matched.effects && matched.effects.length > 0) {
-      let bases = matched.effects.map(eff => ({
-        ...EMPTY_EFFECT,
-        ...eff,
-        value: eff.value !== undefined ? eff.value : 1,
-        duration: eff.duration !== undefined ? eff.duration : 1,
-        luck_group: 0
-      }));
+      let bases = matched.effects.map(eff => {
+        const rawCode = String(eff.effect_code || eff.code || '').trim().toUpperCase();
+        const dictItem = effectDict.find(
+          d => String(d.effect_code || '').trim().toUpperCase() === rawCode
+        );
+
+        return {
+          ...EMPTY_EFFECT,
+          ...eff,
+          effect_code: rawCode,
+          ui_group: eff.ui_group || dictItem?.effect_group || dictItem?.ui_group || '',
+          direction: eff.direction || 'UP',
+          target: eff.target || 'SELF',
+          role_lock: eff.role_lock || 'ALL',
+          value: eff.value !== undefined ? eff.value : 1,
+          duration: eff.duration !== undefined ? eff.duration : 1,
+          luck_group: 0
+        };
+      });
 
       while (bases.length < 3) bases.push({ ...EMPTY_EFFECT });
       setBaseEffects(bases);
     }
     return true;
-  }, []);
-
+  }, [effectDict]);
   const handleNameChange = useCallback((value) => {
     setFormData(prev => ({ 
       ...prev, 

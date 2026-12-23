@@ -125,7 +125,6 @@ const formatBulletPropertyText = (row) => {
 };
 
 // Chuẩn hóa dữ liệu property (Object hoặc String text cũ) thành 1 dòng INSERT cho bảng bulletproperty
-// Chuẩn hóa dữ liệu property (Object hoặc String text cũ) thành 1 dòng INSERT cho bảng bulletproperty
 const normalizeBulletPropertyRow = (prop, bulletPropByCode, validEffectCodes) => {
   const safeNum = (v, def = null) => {
     if (v === null || v === undefined || v === '') return def;
@@ -330,13 +329,13 @@ const normalizeBulletPropertyRow = (prop, bulletPropByCode, validEffectCodes) =>
 
   return null;
 };
-
 const mapFolder = (u) => {
   if (!u) return '';
   return u.replaceAll('>', '__').replaceAll('<', '_').replaceAll('#', '%');
 };
 
 const EFFECT_PATTERNS = [
+  [/secret\s*seal|membrane|max\s*barriers.*down|max\s*spirit\s*power.*down/i, 'SECRET_SEAL'],
   [/\[field\]/i, 'FIELD_EFFECT'],
   [/reduces?\s+[\d.]+%.*dmg|dmg\s*reduction|incoming\s*dmg\s*reduction|dmg\s*taken/i, 'DMG_REDUCTION'],
   [/reduces?\s+skill\s*cds?|skill\s*cd\s*reduction|cooldown\s*reduction/i, 'SKILL_CD_REDUCTION'],
@@ -396,6 +395,25 @@ const ensureValidEffectCode = (rawCode, rawText, validCodesSet) => {
   return 'DMG_UP';
 };
 
+const parseBulletStats = (bl = {}) => {
+  const raw = String(bl.raw_stats || '');
+  const m = raw.match(/PWR\s+([\d.]+)\s+ACC\s+([\d.]+)%?\s+CRI\s+([\d.]+)%?\s+x(\d+)(?:\s+(\d+))?/i);
+
+  const numOr = (val, fallback) => {
+    if (val === undefined || val === null || val === '') return fallback;
+    const n = Number(val);
+    return Number.isNaN(n) ? fallback : n;
+  };
+
+  return {
+    pwr: numOr(bl.pwr ?? bl.power, m ? parseFloat(m[1]) : 0),
+    acc: numOr(bl.acc ?? bl.accuracy, m ? parseInt(m[2], 10) : 100),
+    cri: numOr(bl.cri ?? bl.crit_rate ?? bl.crit, m ? parseInt(m[3], 10) : 0),
+    bullet_count: numOr(bl.bullet_count ?? bl.count, m ? parseInt(m[4], 10) : 1),
+    boost_cost: numOr(bl.boost_cost ?? bl.p_cost, m && m[5] !== undefined ? parseInt(m[5], 10) : 0),
+  };
+};
+
 const normalizeDamageType = (damageType, rawStats = '') => {
   const upper = String(damageType || '').trim().toUpperCase();
   if (upper.includes('YIN')) return 'YIN';
@@ -404,7 +422,7 @@ const normalizeDamageType = (damageType, rawStats = '') => {
   return 'YANG';
 };
 
-// 1. Lấy danh sách nhân vật (Gọn cột + EXISTS + RAM Cache 1h)
+// 1. Lấy danh sách nhân vật gọn nhẹ cho trang List
 const getAllFriends = async (req, res) => {
   try {
     const now = Date.now();
@@ -419,15 +437,11 @@ const getAllFriends = async (req, res) => {
         f.name,
         f.universe,
         f.role,
-        f.rarity_code,
         f.is_rebirth,
-        f.base_friend_id,
-        f.sort_order,
-        COALESCE(NULLIF(f.image_url, ''), base.image_url) AS image_url,
-        EXISTS(SELECT 1 FROM friendstat fs WHERE fs.friend_id = f.friend_id) AS has_details
-      FROM friend f 
+        COALESCE(NULLIF(f.image_url, ''), base.image_url) AS image_url
+      FROM friend f
       LEFT JOIN friend base ON f.base_friend_id = base.friend_id
-      ORDER BY f.sort_order ASC, f.friend_id ASC
+      ORDER BY f.is_rebirth ASC, f.sort_order ASC, f.friend_id ASC
     `);
 
     cachedFriendsList = rows;
@@ -440,12 +454,25 @@ const getAllFriends = async (req, res) => {
     res.status(500).json({ error: "Không thể lấy dữ liệu nhân vật" });
   }
 };
-
 // 2. Thêm nhân vật
 const addFriend = async (req, res) => {
   try {
     const { name, rarity_code, universe, role, image_url, is_rebirth, base_friend_id } = req.body;
 
+    if (is_rebirth) {
+  const [existing] = await pool.query(
+    `SELECT friend_id FROM friend 
+     WHERE is_rebirth = 1 
+       AND (
+         (base_friend_id IS NOT NULL AND base_friend_id = ?) 
+         OR (universe = ? AND LOWER(name) = LOWER(?))
+       )`,
+    [base_friend_id || 0, universe || '', name || '']
+  );
+  if (existing.length > 0) {
+    return res.status(400).json({ error: "Nhân vật tái sinh đã tồn tại" });
+  }
+}
     if (universe) {
       const folderName = mapFolder(universe);
       const universeDirPath = path.join(ROOT_DIR, folderName);
@@ -495,18 +522,28 @@ const updateFriend = async (req, res) => {
     if (oldImageUrl !== image_url || oldUniverse !== universe) {
       const oldFolder = mapFolder(oldUniverse);
       const newFolder = mapFolder(universe);
-      const oldFileName = oldImageUrl.split('/').pop();
-      const newFileName = image_url.split('/').pop();
+      const oldFileName = String(oldImageUrl || '')
+        .split('/')
+        .pop()
+        .replace(/\.(webp|png|jpg|jpeg)$/i, '')
+        .trim();
+      const newFileName = String(image_url || '')
+        .split('/')
+        .pop()
+        .replace(/\.(webp|png|jpg|jpeg)$/i, '')
+        .trim();
 
-      const oldFilePath = path.join(ROOT_DIR, oldFolder, `${oldFileName}.webp`);
-      const newFilePath = path.join(ROOT_DIR, newFolder, `${newFileName}.webp`);
+      if (oldFileName && newFileName) {
+        const oldFilePath = path.join(ROOT_DIR, oldFolder, `${oldFileName}.webp`);
+        const newFilePath = path.join(ROOT_DIR, newFolder, `${newFileName}.webp`);
 
-      try {
-        await fs.access(oldFilePath);
-        await fs.mkdir(path.dirname(newFilePath), { recursive: true });
-        await fs.rename(oldFilePath, newFilePath);
-      } catch (fileErr) {
-        console.warn(`Không tìm thấy file cũ để đổi tên: ${oldFilePath}`);
+        try {
+          await fs.access(oldFilePath);
+          await fs.mkdir(path.dirname(newFilePath), { recursive: true });
+          await fs.rename(oldFilePath, newFilePath);
+        } catch (fileErr) {
+          console.warn(`Không tìm thấy file cũ để đổi tên: ${oldFilePath}`);
+        }
       }
     }
 
@@ -553,28 +590,92 @@ const updateSortOrder = async (req, res) => {
 };
 
 // 5. Xóa nhân vật
+// 5. Xóa nhân vật (An toàn với image_url NULL & khóa ngoại MySQL)
 const deleteFriend = async (req, res) => {
+  const { id } = req.params;
+  const connection = await pool.getConnection();
+
   try {
-    const { id } = req.params;
-    const [oldRecords] = await pool.query('SELECT image_url, universe FROM friend WHERE friend_id = ?', [id]);
-    if (oldRecords.length > 0) {
-      const oldFolder = mapFolder(oldRecords[0].universe);
-      const fileName = oldRecords[0].image_url.split('/').pop();
-      const filePath = path.join(ROOT_DIR, oldFolder, `${fileName}.webp`);
+    await connection.beginTransaction();
+
+    // 1. Lấy thông tin ảnh trước khi xóa (tránh lỗi null.split)
+    const [oldRecords] = await connection.query(
+      'SELECT image_url, universe FROM friend WHERE friend_id = ?',
+      [id]
+    );
+    if (oldRecords.length === 0) {
+      await connection.rollback();
+      return res.status(404).json({ error: 'Không tìm thấy nhân vật để xóa.' });
+    }
+
+    const oldImageUrl = oldRecords[0].image_url || '';
+    const oldUniverse = oldRecords[0].universe || '';
+
+    // 2. Xóa các bảng dữ liệu con để không bị lỗi Foreign Key Constraint
+    const [scRows] = await connection.query(
+      'SELECT spellcard_id FROM spellcard WHERE friend_id = ?',
+      [id]
+    );
+    if (scRows.length > 0) {
+      const scIds = scRows.map((r) => r.spellcard_id);
+      await connection.query(
+        'DELETE bp FROM bulletproperty bp INNER JOIN bulletline bl ON bp.bullet_id = bl.bullet_id WHERE bl.spellcard_id IN (?)',
+        [scIds]
+      );
+      await connection.query(
+        'DELETE bk FROM bulletkiller bk INNER JOIN bulletline bl ON bk.bullet_id = bl.bullet_id WHERE bl.spellcard_id IN (?)',
+        [scIds]
+      );
+      await connection.query('DELETE FROM bulletline WHERE spellcard_id IN (?)', [scIds]);
+      await connection.query('DELETE FROM spellcardeffect WHERE spellcard_id IN (?)', [scIds]);
+    }
+
+    await connection.query('DELETE FROM spellcard WHERE friend_id = ?', [id]);
+    await connection.query('DELETE FROM friendskilleffect WHERE friend_id = ?', [id]);
+    await connection.query('DELETE FROM friendskill WHERE friend_id = ?', [id]);
+    await connection.query('DELETE FROM friendability WHERE friend_id = ?', [id]);
+    await connection.query('DELETE FROM friendpassive WHERE friend_id = ?', [id]);
+    await connection.query('DELETE FROM friendtag WHERE friend_id = ?', [id]);
+    await connection.query('DELETE FROM friendstat WHERE friend_id = ?', [id]);
+
+    // Ngắt liên kết nếu có bản Rebirth đang trỏ về nhân vật này
+    await connection.query('UPDATE friend SET base_friend_id = NULL WHERE base_friend_id = ?', [id]);
+
+    // 3. Xóa nhân vật trong bảng friend
+    const [result] = await connection.query('DELETE FROM friend WHERE friend_id = ?', [id]);
+    if (result.affectedRows === 0) {
+      await connection.rollback();
+      return res.status(404).json({ error: 'Không tìm thấy nhân vật để xóa.' });
+    }
+
+    await connection.commit();
+
+    // 4. Xóa file ảnh cục bộ nếu có (bỏ qua nếu rỗng hoặc không tồn tại)
+    const rawFileName = String(oldImageUrl)
+      .split('/')
+      .pop()
+      .replace(/\.(webp|png|jpg|jpeg)$/i, '')
+      .trim();
+
+    if (rawFileName) {
+      const oldFolder = mapFolder(oldUniverse);
+      const filePath = path.join(ROOT_DIR, oldFolder, `${rawFileName}.webp`);
       try {
         await fs.access(filePath);
         await fs.unlink(filePath);
-      } catch (fileErr) {}
+      } catch (fileErr) {
+        // Không tìm thấy file cục bộ thì bỏ qua
+      }
     }
 
-    const [result] = await pool.query('DELETE FROM friend WHERE friend_id = ?', [id]);
-    if (result.affectedRows === 0) return res.status(404).json({ error: "Không tìm thấy nhân vật để xóa." });
-
     invalidateFriendsCache();
-
-    res.status(200).json({ message: "Xóa nhân vật thành công!" });
+    res.status(200).json({ message: 'Xóa nhân vật thành công!' });
   } catch (error) {
-    res.status(500).json({ error: "Lỗi server khi xóa dữ liệu." });
+    await connection.rollback();
+    console.error('Lỗi khi xóa nhân vật:', error);
+    res.status(500).json({ error: 'Lỗi server khi xóa dữ liệu.', details: error.message });
+  } finally {
+    connection.release();
   }
 };
 
@@ -789,16 +890,28 @@ const getFriendById = async (req, res) => {
         effectsMap[e.spellcard_id].push(e);
       });
 
-      const bulletsMap = {};
+     const bulletsMap = {};
       bullets.forEach(b => {
         if (!bulletsMap[b.spellcard_id]) bulletsMap[b.spellcard_id] = [];
+        const pwr = Number(b.pwr ?? 0);
+        const acc = Number(b.acc ?? 100);
+        const cri = Number(b.cri ?? 0);
+        const bulletCount = Number(b.bullet_count ?? 1);
+        const boostCost = Number(b.boost_cost ?? 0);
+
         bulletsMap[b.spellcard_id].push({
           id: b.bullet_id,
-          pwr: b.pwr ?? 0,
-          acc: b.acc ?? 100,
-          cri: b.cri ?? 0,
-          bullet_count: b.bullet_count ?? 1,
-          boost_cost: b.boost_cost ?? 0,
+          pwr,
+          power: pwr,
+          acc,
+          accuracy: acc,
+          cri,
+          crit_rate: cri,
+          crit: cri,
+          bullet_count: bulletCount,
+          count: bulletCount,
+          boost_cost: boostCost,
+          p_cost: boostCost,
           damage_type: normalizeDamageType(b.damage_type),
           element: b.element,
           bullet_type: b.bullet_type,
@@ -1000,7 +1113,17 @@ const updateFriendDetails = async (req, res) => {
               eff.is_recurring ? 1 : 0,
               eff.scale_by || 'NONE',
               eff.element_code || null,
-              validCode === 'FIELD_EFFECT' ? (eff.field_stat || null) : null,
+              [
+                'FIELD_EFFECT',
+                'SECRET_SEAL',
+                'SYSTEM_MODIFIER',
+                'RESONANCE',
+                'TEAMWORK',
+                'SHOWTIME',
+                'BUDDIES'
+              ].includes(validCode)
+                ? (eff.field_stat || null)
+                : null,
               eff.sync_from_stat || null,
               eff.sync_to_stat || null,
               rawText || null
@@ -1157,18 +1280,19 @@ const updateFriendDetails = async (req, res) => {
           });
         }
 
-       if (Array.isArray(sc.bullet_lines)) {
+        if (Array.isArray(sc.bullet_lines)) {
           sc.bullet_lines.forEach((bl, bIdx) => {
             const lineIndex = bIdx + 1;
-            const dmgType = normalizeDamageType(bl.damage_type);
+            const dmgType = normalizeDamageType(bl.damage_type, bl.raw_stats);
+            const bStats = parseBulletStats(bl);
             allBulletRows.push([
               spellcardId,
               lineIndex,
-              safeFloat(bl.pwr, 0),
-              safeFloat(bl.acc, 100),
-              safeFloat(bl.cri, 0),
-              safeInt(bl.bullet_count, 1),
-              safeInt(bl.boost_cost, 0),
+              bStats.pwr,
+              bStats.acc,
+              bStats.cri,
+              bStats.bullet_count,
+              bStats.boost_cost,
               dmgType,
               bl.element || '',
               bl.bullet_type || ''

@@ -4,13 +4,11 @@
  *  - Quét toàn bộ các dòng hiệu ứng của Story Card (SELF, PARTY, ENEMY, TARGET)
  *  - Kiểm tra điều kiện khóa (role_lock, tag, character_lock) trên CẢ hiệu ứng gốc lẫn Luck Effect Options
  *  - Tách mỗi cặp Luck Effect Option (luck_group) có tăng sát thương thành 1 item xếp hạng riêng biệt
- *  - Tính sẵn pre_effects của Spell Card vào cấp buff trước khi xếp hạng
- *  - Xử lý đầy đủ các thuộc tính inline: HARD, SLICE, SPECULAR, PIERCING, SURE_HIT
  *  - Phân tách 3 kịch bản: ZERO_BUFF, FULL_BREAK, và RAW_DAMAGE (chỉ tính Element / Bullet Type)
  *  - Ghi chú cảnh báo Single-Target Debuff (target = 'TARGET')
  */
 
-const clamp = (val, min, max) => Math.max(min, Math.min(max, val));
+const { evaluateSpellCardDamage } = require('./damageCore');
 
 const ELEMENTS = new Set(['FIRE', 'WATER', 'WOOD', 'METAL', 'EARTH', 'SUN', 'MOON', 'STAR', 'NO']);
 const BULLETS = new Set([
@@ -35,12 +33,6 @@ const normalizeRole = (role = '') => {
 const formatRoleTitle = (normRole = '') => {
   if (!normRole) return '';
   return normRole.charAt(0) + normRole.slice(1).toLowerCase();
-};
-
-const normalizeElementCode = (raw = '') => {
-  const s = String(raw || '').trim().toUpperCase();
-  if (!s || s === 'NO' || s === 'NO ELEMENT' || s === 'NO_ELEMENT' || s === 'NONE') return 'NO';
-  return s;
 };
 
 const stripRebirth = (name = '') =>
@@ -236,6 +228,8 @@ function buildStoryCardProfile(card, baseEffects = [], friendContext = {}, chose
     agiUpII: 0,
     critAtkUp: 0,
     critAtkUpII: 0,
+    critDefDown: 0,
+    critDefDownII: 0,
     accUp: 0,
     accUpII: 0,
     yangDefDown: 0,
@@ -245,11 +239,11 @@ function buildStoryCardProfile(card, baseEffects = [], friendContext = {}, chose
     luckUp: 0,
     appliedRoles: new Set(),
     lockedRoles: new Set(),
-    allEffects: [], // Toàn bộ hiệu ứng gốc của thẻ [{ text, is_active, class_lock }]
+    allEffects: [],
     luckOptionPair: chosenLuckOption
       ? {
           option_index: chosenLuckOption.option_index,
-          effects: [], // [{ text, is_active, class_lock }]
+          effects: [],
         }
       : null,
     activeTags: [],
@@ -322,8 +316,8 @@ function buildStoryCardProfile(card, baseEffects = [], friendContext = {}, chose
         else if (code === 'YANG_DEF_II') { profile.yangDefDownII += val; profile.hasAnyDamageEffect = true; }
         else if (code === 'YING_DEF' || code === 'YIN_DEF') { profile.yinDefDown += val; profile.hasAnyDamageEffect = true; }
         else if (code === 'YING_DEF_II' || code === 'YIN_DEF_II') { profile.yinDefDownII += val; profile.hasAnyDamageEffect = true; }
-        else if (code === 'CRIT_DEF') { profile.critAtkUp += val; profile.hasAnyDamageEffect = true; }
-        else if (code === 'CRIT_DEF_II') { profile.critAtkUpII += val; profile.hasAnyDamageEffect = true; }
+        else if (code === 'CRIT_DEF') { profile.critDefDown += val; profile.hasAnyDamageEffect = true; }
+        else if (code === 'CRIT_DEF_II') { profile.critDefDownII += val; profile.hasAnyDamageEffect = true; }
         else if (code === 'EVA') { profile.accUp += val; profile.hasAnyDamageEffect = true; }
         else if (code === 'EVA_II') { profile.accUpII += val; profile.hasAnyDamageEffect = true; }
 
@@ -404,214 +398,6 @@ function inspectSpellCardScaling(lines = []) {
     }
   }
   return { hasHard, hasSlice, hasSpecular, hasPiercing };
-}
-
-function parseSpellPreEffects(preEffects = []) {
-  const pre = {
-    yangAtk: 0,
-    yinAtk: 0,
-    yangDef: 0,
-    yinDef: 0,
-    agi: 0,
-    critAtk: 0,
-    acc: 0,
-    enemyYangDefDown: 0,
-    enemyYinDefDown: 0,
-  };
-
-  for (const eff of preEffects) {
-    const code = String(eff.effect_code || '').trim().toUpperCase();
-    const dir = String(eff.direction || 'UP').trim().toUpperCase();
-    const val = Number(eff.value || 0);
-    const target = String(eff.target || 'SELF').trim().toUpperCase();
-
-    const isAlly = target === 'SELF' || target === 'PARTY';
-    const isEnemy = target === 'ENEMY' || target === 'TARGET';
-
-    if (val <= 0) continue;
-
-    if (isAlly && dir === 'UP') {
-      if (code === 'YANG_ATK') pre.yangAtk += val;
-      else if (code === 'YING_ATK' || code === 'YIN_ATK') pre.yinAtk += val;
-      else if (code === 'YANG_DEF') pre.yangDef += val;
-      else if (code === 'YING_DEF' || code === 'YIN_DEF') pre.yinDef += val;
-      else if (code === 'AGI') pre.agi += val;
-      else if (code === 'CRIT_ATK') pre.critAtk += val;
-      else if (code === 'ACC') pre.acc += val;
-    } else if (isEnemy && dir === 'DOWN') {
-      if (code === 'YANG_DEF') pre.enemyYangDefDown += val;
-      else if (code === 'YING_DEF' || code === 'YIN_DEF') pre.enemyYinDefDown += val;
-      else if (code === 'CRIT_DEF') pre.critAtk += val;
-      else if (code === 'EVA') pre.acc += val;
-    }
-  }
-  return pre;
-}
-
-function evaluateSpellCardDamage(unitStats, lines, cardProfile = null, options = {}) {
-  const mode = options.mode || 'ZERO_BUFF';
-  const maxBoost = options.maxBoost ?? 3;
-  const isFullBreak = mode === 'FULL_BREAK';
-  const isRawDamage = mode === 'RAW_DAMAGE';
-
-  // Chế độ RAW_DAMAGE bỏ qua toàn bộ buff/debuff chỉ số và pre_effects, chỉ tính Element / Bullet Type
-  const pre = isRawDamage ? parseSpellPreEffects([]) : parseSpellPreEffects(options.preEffects || []);
-  const breakDefFactor = isFullBreak ? 4.0 : 1.0;
-
-  const cardBonus = cardProfile?.bonusStats || {};
-  const totalUnitYinAtk = Number(unitStats.yin_atk || 1000) + Number(cardBonus.yin_atk || 0);
-  const totalUnitYangAtk = Number(unitStats.yang_atk || 1000) + Number(cardBonus.yang_atk || 0);
-  const totalUnitYinDef = Number(unitStats.yin_def || 800) + Number(cardBonus.yin_def || 0);
-  const totalUnitYangDef = Number(unitStats.yang_def || 800) + Number(cardBonus.yang_def || 0);
-  const totalUnitAgi = Number(unitStats.agility || 800) + Number(cardBonus.agility || 0);
-
-  let totalScore = 0;
-  const lineBreakdown = [];
-
-  for (const line of lines) {
-    if ((line.boost_cost ?? 0) > maxBoost) continue;
-
-    // Quét các TAG inline trên dòng đạn: SPECULAR, PIERCING, SURE_HIT
-    let isSpecular = false;
-    let isPiercing = false;
-    let isSureHit = false;
-    for (const prop of (line.properties || [])) {
-      const pCode = String(prop.property_code || '').trim().toUpperCase();
-      if (pCode === 'SPECULAR') isSpecular = true;
-      else if (pCode === 'PIERCING') isPiercing = true;
-      else if (pCode === 'SURE_HIT') isSureHit = true;
-    }
-
-    const isYin = String(line.damage_type || 'YANG').toUpperCase() === 'YIN';
-    // Specular: Đánh vào loại DEF đối nghịch (YIN đánh Yang DEF, YANG đánh Yin DEF)
-    const targetYinDef = isSpecular ? !isYin : isYin;
-
-    const baseAtk = isYin ? totalUnitYinAtk : totalUnitYangAtk;
-    const baseDef = isYin ? totalUnitYinDef : totalUnitYangDef;
-    const baseAgi = totalUnitAgi;
-
-    const preAtk = isYin ? pre.yinAtk : pre.yangAtk;
-    const preDef = isYin ? pre.yinDef : pre.yangDef;
-    const preEnemyDefDown = targetYinDef ? pre.enemyYinDefDown : pre.enemyYangDefDown;
-
-    const atkLv1 = isRawDamage
-      ? 0
-      : clamp(preAtk + (cardProfile ? (isYin ? cardProfile.yinAtkUp : cardProfile.yangAtkUp) : 0), 0, 10);
-    const atkLv2 = isRawDamage
-      ? 0
-      : clamp(cardProfile ? (isYin ? cardProfile.yinAtkUpII : cardProfile.yangAtkUpII) : 0, 0, 10);
-    const defLv1 = isRawDamage
-      ? 0
-      : clamp(preDef + (cardProfile ? (isYin ? cardProfile.yinDefUp : cardProfile.yangDefUp) : 0), 0, 10);
-    const defLv2 = isRawDamage
-      ? 0
-      : clamp(cardProfile ? (isYin ? cardProfile.yinDefUpII : cardProfile.yangDefUpII) : 0, 0, 10);
-    const agiLv1 = isRawDamage ? 0 : clamp(pre.agi + (cardProfile ? cardProfile.agiUp : 0), 0, 10);
-    const agiLv2 = isRawDamage ? 0 : clamp(cardProfile ? cardProfile.agiUpII : 0, 0, 10);
-
-    const critLv1 = isRawDamage ? 0 : clamp(pre.critAtk + (cardProfile ? cardProfile.critAtkUp : 0), 0, 10);
-    const critLv2 = isRawDamage ? 0 : clamp(cardProfile ? cardProfile.critAtkUpII : 0, 0, 10);
-    const accLv1 = isRawDamage ? 0 : clamp(pre.acc + (cardProfile ? cardProfile.accUp : 0), 0, 10);
-    const accLv2 = isRawDamage ? 0 : clamp(cardProfile ? cardProfile.accUpII : 0, 0, 10);
-
-    // Piercing: Không bị ảnh hưởng bởi DEF Down (cấp I và II), nhưng vẫn hưởng Full Break bình thường
-    const ignoreEnemyDefDown = isPiercing || isFullBreak || isRawDamage;
-    const enemyDefDownLv1 = ignoreEnemyDefDown
-      ? 0
-      : clamp(
-          preEnemyDefDown + (cardProfile ? (targetYinDef ? cardProfile.yinDefDown : cardProfile.yangDefDown) : 0),
-          0,
-          10
-        );
-    const enemyDefDownLv2 = ignoreEnemyDefDown
-      ? 0
-      : clamp(
-          cardProfile ? (targetYinDef ? cardProfile.yinDefDownII : cardProfile.yangDefDownII) : 0,
-          0,
-          10
-        );
-
-    const effAtk = baseAtk * (1 + 0.3 * atkLv1) * (1 + 0.3 * atkLv2);
-    let effScale = 0;
-    const inlineScales = [];
-
-    for (const prop of (line.properties || [])) {
-      const pCode = String(prop.property_code || '').trim().toUpperCase();
-      const pRatio = Number(prop.value || 0) / 100;
-      if (pRatio <= 0) continue;
-
-      if (pCode === 'HARD') {
-        effScale += baseDef * (1 + 0.3 * defLv1) * (1 + 0.3 * defLv2) * pRatio;
-        inlineScales.push({ type: 'HARD', percent: Number(prop.value) });
-      } else if (pCode === 'SLICE') {
-        effScale += baseAgi * (1 + 0.3 * agiLv1) * (1 + 0.3 * agiLv2) * pRatio;
-        inlineScales.push({ type: 'SLICE', percent: Number(prop.value) });
-      }
-    }
-
-    const eleCode = normalizeElementCode(line.element);
-    const bulletCode = String(line.bullet_type || '').toUpperCase();
-    const eleMult = isFullBreak && eleCode !== 'NO' ? 2.0 : 1.0;
-
-    // Hệ số % Element + % Bullet Type của Story Card được áp dụng ở mọi chế độ
-    const elePct = cardProfile ? (cardProfile.eleBonus[eleCode] || 0) : 0;
-    const bulletPct = cardProfile ? (cardProfile.bulletBonus[bulletCode] || 0) : 0;
-    const cardTypeMult = 1 + (elePct + bulletPct) / 100;
-
-    const hasKiller = Array.isArray(line.killers) && line.killers.length > 0;
-    const critRate = hasKiller ? 1.0 : clamp(Number(line.cri || 5) / 100, 0, 1);
-    const critDamageMult = (2.0 + 0.3 * critLv1) * Math.pow(1.17, critLv2);
-    const expectedCritMult = (1 - critRate) * 1.0 + critRate * critDamageMult;
-
-    const baseAcc = Number(line.acc || 100) / 100;
-    const accMult = Math.min(3.0, Math.pow(1.2, accLv1)) * Math.min(3.0, Math.pow(1.2, accLv2));
-    const hitChance = isSureHit ? 1.0 : clamp(baseAcc * accMult, 0, 1);
-
-    const enemyDefDebuffMult = (1 + 0.3 * enemyDefDownLv1) * (1 + 0.3 * enemyDefDownLv2);
-
-    const pwr = Number(line.pwr || 0);
-    const count = Number(line.bullet_count || 1);
-
-    const rawLineDmg =
-      (effAtk + effScale) *
-      expectedCritMult *
-      eleMult *
-      cardTypeMult *
-      enemyDefDebuffMult *
-      breakDefFactor *
-      hitChance *
-      pwr *
-      count;
-
-    totalScore += rawLineDmg;
-    lineBreakdown.push({
-      line_index: line.line_index,
-      boost_cost: line.boost_cost,
-      element: line.element,
-      bullet_type: line.bullet_type,
-      damage_type: line.damage_type,
-      pwr,
-      bullet_count: count,
-      inline_scales: inlineScales,
-      is_specular: isSpecular,
-      is_piercing: isPiercing,
-      is_sure_hit: isSureHit,
-      has_killer: hasKiller,
-      raw_score: rawLineDmg,
-      share_percent: 0,
-    });
-  }
-
-  if (totalScore > 0) {
-    for (const item of lineBreakdown) {
-      item.share_percent = Number(((item.raw_score / totalScore) * 100).toFixed(2));
-    }
-  }
-
-  return {
-    totalScore,
-    lineBreakdown,
-  };
 }
 
 /**
@@ -729,41 +515,15 @@ function rankStoryCardsForSpellCard(friend, lines, allStoryCards, topLimit = 30,
     const isLuckCard = hasLuckOptions || baseProfile.hasLuckEffect || baseProfile.luckUp > 0;
 
     if (isLuckCard) {
-      const zeroLuckEntries = expandLuckCardOptionEntries(
-        card,
-        unitStats,
-        lines,
-        friendContext,
-        baseZero.totalScore,
-        'ZERO_BUFF',
-        preEffects,
-        spellTargetType
+      zeroBuffRanking.push(
+        ...expandLuckCardOptionEntries(card, unitStats, lines, friendContext, baseZero.totalScore, 'ZERO_BUFF', preEffects, spellTargetType)
       );
-      zeroBuffRanking.push(...zeroLuckEntries);
-
-      const breakLuckEntries = expandLuckCardOptionEntries(
-        card,
-        unitStats,
-        lines,
-        friendContext,
-        baseBreak.totalScore,
-        'FULL_BREAK',
-        preEffects,
-        spellTargetType
+      fullBreakRanking.push(
+        ...expandLuckCardOptionEntries(card, unitStats, lines, friendContext, baseBreak.totalScore, 'FULL_BREAK', preEffects, spellTargetType)
       );
-      fullBreakRanking.push(...breakLuckEntries);
-
-      const rawLuckEntries = expandLuckCardOptionEntries(
-        card,
-        unitStats,
-        lines,
-        friendContext,
-        baseRaw.totalScore,
-        'RAW_DAMAGE',
-        [],
-        spellTargetType
+      rawDamageRanking.push(
+        ...expandLuckCardOptionEntries(card, unitStats, lines, friendContext, baseRaw.totalScore, 'RAW_DAMAGE', [], spellTargetType)
       );
-      rawDamageRanking.push(...rawLuckEntries);
     } else if (baseProfile.hasAnyDamageEffect || baseProfile.hasRawModifierEffect) {
       const withZero = evaluateSpellCardDamage(unitStats, lines, baseProfile, { mode: 'ZERO_BUFF', preEffects });
       const withBreak = evaluateSpellCardDamage(unitStats, lines, baseProfile, { mode: 'FULL_BREAK', preEffects });
@@ -795,12 +555,8 @@ function rankStoryCardsForSpellCard(friend, lines, allStoryCards, topLimit = 30,
         active_effects: baseProfile.activeTags,
       };
 
-      if (gainZeroPct > 0.01) {
-        zeroBuffRanking.push({ ...commonObj, gain_percent: gainZeroPct });
-      }
-      if (gainBreakPct > 0.01) {
-        fullBreakRanking.push({ ...commonObj, gain_percent: gainBreakPct });
-      }
+      if (gainZeroPct > 0.01) zeroBuffRanking.push({ ...commonObj, gain_percent: gainZeroPct });
+      if (gainBreakPct > 0.01) fullBreakRanking.push({ ...commonObj, gain_percent: gainBreakPct });
       if (baseProfile.hasRawModifierEffect && gainRawPct > 0.01) {
         rawDamageRanking.push({
           ...commonObj,
@@ -852,9 +608,6 @@ function rankStoryCardsForSpellCard(friend, lines, allStoryCards, topLimit = 30,
 /**
  * CHIỀU 2: Cho 1 Story Card -> Tìm các nhân vật hưởng lợi nhất theo từng loại Spell
  */
-/**
- * CHIỀU 2: Cho 1 Story Card -> Tìm các nhân vật hưởng lợi nhất theo từng loại Spell
- */
 function rankFriendsForStoryCard(card, allFriendsWithSpellCards, options = {}) {
   const {
     spellCategory = 'ALL',
@@ -867,7 +620,6 @@ function rankFriendsForStoryCard(card, allFriendsWithSpellCards, options = {}) {
   const isRawMode = mode === 'RAW_DAMAGE';
   const results = [];
 
-  // Lọc trùng bản gốc vs bản Rebirth: nếu có bản Rebirth thì chỉ giữ bản Rebirth
   const deduplicatedFriendsMap = new Map();
   for (const friend of allFriendsWithSpellCards) {
     const cleanBaseName = String(friend.name || '')
@@ -881,7 +633,7 @@ function rankFriendsForStoryCard(card, allFriendsWithSpellCards, options = {}) {
     if (!existing || (!existing._isRebirth && isRebirthUnit)) {
       deduplicatedFriendsMap.set(dedupKey, {
         ...friend,
-        name: cleanBaseName, // Trả về tên sạch không kèm "(Rebirth)"
+        name: cleanBaseName,
         _isRebirth: isRebirthUnit,
       });
     }
@@ -910,10 +662,8 @@ function rankFriendsForStoryCard(card, allFriendsWithSpellCards, options = {}) {
     for (const sc of friend.spellcards) {
       const isLastWord = Number(sc.card_index) === 3;
       const targetNorm = String(sc.target_type || '').trim().toLowerCase();
-      const isAoe = !isLastWord && (
-        targetNorm === 'all'
-      );
-      const category = isLastWord ? 'LAST_WORD' : (isAoe ? 'AOE_SPELL' : 'ST_SPELL');
+      const isAoe = !isLastWord && targetNorm === 'all';
+      const category = isLastWord ? 'LAST_WORD' : isAoe ? 'AOE_SPELL' : 'ST_SPELL';
 
       if (spellCategory !== 'ALL' && category !== spellCategory) continue;
 
@@ -923,14 +673,7 @@ function rankFriendsForStoryCard(card, allFriendsWithSpellCards, options = {}) {
 
       if (hasLuckOptions) {
         const luckEntries = expandLuckCardOptionEntries(
-          card,
-          friend.stats,
-          sc.bullet_lines,
-          friendContext,
-          baseEval.totalScore,
-          mode,
-          preEffects,
-          sc.target_type
+          card, friend.stats, sc.bullet_lines, friendContext, baseEval.totalScore, mode, preEffects, sc.target_type
         );
 
         for (const entry of luckEntries) {
@@ -998,7 +741,6 @@ function rankFriendsForStoryCard(card, allFriendsWithSpellCards, options = {}) {
     return (b.luck_bonus || 0) - (a.luck_bonus || 0);
   });
 
-  // Nếu xem tab ALL: lấy top `limit` riêng cho TỪNG nhóm (LW / AoE / ST) để không bị nhóm này chèn hết slot của nhóm kia
   if (spellCategory === 'ALL') {
     const lwList = results.filter((r) => r.spell_category === 'LAST_WORD').slice(0, limit);
     const aoeList = results.filter((r) => r.spell_category === 'AOE_SPELL').slice(0, limit);

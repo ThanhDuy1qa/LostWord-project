@@ -189,8 +189,22 @@ export const SCALING_STAT_OPTIONS = [
   'Spirit Power',
   'Yang ATK (%)',
   'Yin ATK (%)',
-  'Agility (%)',
+  'Yang DEF (%)',
+  'Yin DEF (%)',
   'Crit ATK (%)',
+  'Crit DEF (%)',
+  'Crit Accuracy (%)',
+  'Crit Evasion (%)',
+  'Agility (%)',
+  'Accuracy (%)',
+  'Evasion (%)',
+  'Yang ATK',
+  'Yin ATK',
+  'Yang DEF',
+  'Yin DEF',
+  'Crit ATK',
+  'Crit DEF',
+  'Agility',
 ];
 
 export const RECURRING_CODES = new Set([

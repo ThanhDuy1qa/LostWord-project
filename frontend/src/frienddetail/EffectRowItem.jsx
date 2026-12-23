@@ -68,6 +68,7 @@ const getSwitchedEffectPatch = (upperNew, eff, selectedDict, currentGroup) => {
   if (SCALING_CODES.has(upperNew)) {
     return {
       ...base,
+      direction: eff.direction || 'UP',
       target: 'ALLIES',
       field_stat: eff.field_stat || 'DMG (%)',
       base_value: upperNew === 'SHOWTIME' || upperNew === 'BUDDIES' ? 5 : 0,
@@ -200,6 +201,15 @@ const EffectRowItem = ({
       ))}
     </select>
   );
+
+  // Đảm bảo nếu DB đang lưu sẵn 1 giá trị field_stat chưa có trong SCALING_STAT_OPTIONS vẫn hiển thị được
+  const scalingOptions = useMemo(() => {
+    const currentStat = eff.field_stat;
+    if (currentStat && !SCALING_STAT_OPTIONS.includes(currentStat)) {
+      return [currentStat, ...SCALING_STAT_OPTIONS];
+    }
+    return SCALING_STAT_OPTIONS;
+  }, [eff.field_stat]);
 
   return (
     <div className={`flex flex-wrap lg:flex-nowrap gap-2 items-center justify-between p-2.5 rounded border transition-all ${rowTheme}`}>
@@ -374,17 +384,23 @@ const EffectRowItem = ({
         </>
       ) : flags.isScaling ? (
         <>
-          <input
-            type="text"
-            list="scaling-stat-options"
+          <select
             value={eff.field_stat || 'DMG (%)'}
             onChange={(e) => handleFieldChange('field_stat', e.target.value)}
-            placeholder="Stat (e.g. DMG (%))"
-            className="w-[125px] flex-shrink-0 bg-[#101013] border border-[#6E5836] rounded p-1.5 outline-none text-xs text-[#E6C78A] font-bold"
-          />
-          <datalist id="scaling-stat-options">
-            {SCALING_STAT_OPTIONS.map((st) => <option key={st} value={st} />)}
-          </datalist>
+            className="w-[140px] flex-shrink-0 bg-[#101013] border border-[#6E5836] rounded p-1.5 outline-none text-xs text-[#E6C78A] font-bold"
+          >
+            {scalingOptions.map((st) => (
+              <option key={st} value={st}>{st}</option>
+            ))}
+          </select>
+          <select
+            value={eff.direction || 'UP'}
+            onChange={(e) => handleFieldChange('direction', e.target.value)}
+            className="w-[74px] flex-shrink-0 bg-[#101013] border border-[#453E36] rounded p-1.5 outline-none text-xs text-center text-[#84C7A0] font-bold"
+          >
+            <option value="UP">UP</option>
+            <option value="DOWN">DOWN</option>
+          </select>
           <div className="flex items-center gap-1 bg-[#101013] border border-[#453E36] rounded px-1.5 py-1 flex-shrink-0">
             <span className="text-[10px] text-[#9E917A]">Base:</span>
             <input

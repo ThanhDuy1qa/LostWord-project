@@ -1,5 +1,7 @@
 const pool = require('../config/db');
 const {
+  buildStoryCardProfile,
+  evaluateSpellCardDamage,
   rankStoryCardsForSpellCard,
   rankFriendsForStoryCard,
 } = require('../services/damageOptimizer');
@@ -322,6 +324,181 @@ exports.getStoryCardBestUsers = async (req, res) => {
   } catch (err) {
     console.error('Lỗi getStoryCardBestUsers:', err);
     return res.status(500).json({ message: 'Lỗi tính toán nhân vật phù hợp Story Card' });
+  }
+};
+
+/**
+ * 1. Lấy thông tin nhân vật + chỉ số gốc + toàn bộ Spell Card để điền sẵn vào Damage Calculator
+ * GET /damage/friend/:friendId
+ */
+exports.getFriendForDamageCalc = async (req, res) => {
+  try {
+    const friendId = Number(req.params.friendId);
+    const dataset = await getDataset();
+    const friend = dataset.friendLookup.get(friendId);
+
+    if (!friend) {
+      return res.status(404).json({ message: 'Không tìm thấy nhân vật' });
+    }
+
+    return res.json({
+      friend_id: friend.friend_id,
+      name: friend.name,
+      universe: friend.universe,
+      role: friend.role,
+      rarity_code: friend.rarity_code,
+      is_rebirth: friend.is_rebirth,
+      image_url: friend.image_url,
+      unit_tags: friend.unit_tags,
+      stats: friend.stats,
+      spellcards: friend.spellcards,
+    });
+  } catch (err) {
+    console.error('Lỗi getFriendForDamageCalc:', err);
+    return res.status(500).json({ message: 'Lỗi tải dữ liệu nhân vật' });
+  }
+};
+
+/**
+ * 2. Lấy mặc định Story Card có Raw Damage cao nhất cho 1 Spell Card
+ * GET /damage/default-storycard/:spellcardId
+ */
+exports.getDefaultStoryCardForSpell = async (req, res) => {
+  try {
+    const spellcardId = Number(req.params.spellcardId);
+    const dataset = await getDataset();
+    const sc = dataset.spellcardLookup.get(spellcardId);
+
+    if (!sc) {
+      return res.status(404).json({ message: 'Không tìm thấy Spell Card' });
+    }
+
+    const friend = dataset.friendLookup.get(Number(sc.friend_id));
+    if (!friend) {
+      return res.status(404).json({ message: 'Không tìm thấy nhân vật sở hữu Spell Card' });
+    }
+
+    const result = rankStoryCardsForSpellCard(
+      friend,
+      sc.bullet_lines,
+      dataset.allStoryCards,
+      5,
+      {
+        target_type: sc.target_type,
+        pre_effects: sc.pre_effects || [],
+      }
+    );
+
+    const bestRawCard = result.raw_damage?.top_cards?.[0] || null;
+    return res.json({
+      spellcard_id: sc.spellcard_id,
+      default_storycard: bestRawCard,
+    });
+  } catch (err) {
+    console.error('Lỗi getDefaultStoryCardForSpell:', err);
+    return res.status(500).json({ message: 'Lỗi tìm Story Card Raw Damage cao nhất' });
+  }
+};
+
+/**
+ * 3. Tính toán sát thương ở Backend với buff/debuff (-10..10), custom stats, enemy stats
+ * POST /damage/evaluate
+ * Body:
+ * {
+ *   friend_id,
+ *   spellcard_id,
+ *   storycard_id,        // optional (null nếu bỏ trống)
+ *   luck_option_index,   // optional (nếu là Luck Card)
+ *   custom_stats,        // optional: { yin_atk, yang_atk, yin_def, yang_def, agility }
+ *   custom_lines,        // optional: mảng bullet_lines nếu người dùng chỉnh tay
+ *   external_buffs,      // optional: { yangAtk, yangAtkII, yinAtk, ... } từ -10 đến 10
+ *   enemy_stats,         // optional: { yang_def, yin_def, ele_mult_override }
+ *   mode,                // 'ZERO_BUFF' | 'FULL_BREAK' | 'RAW_DAMAGE'
+ *   max_boost            // mặc định 3
+ * }
+ */
+exports.evaluateDamage = async (req, res) => {
+  try {
+    const {
+      friend_id,
+      spellcard_id,
+      storycard_id,
+      luck_option_index,
+      custom_stats,
+      custom_lines,
+      external_buffs = {},
+      enemy_stats = {},
+      mode = 'ZERO_BUFF',
+      max_boost = 3,
+    } = req.body || {};
+
+    const dataset = await getDataset();
+    const sc = dataset.spellcardLookup.get(Number(spellcard_id));
+    if (!sc) {
+      return res.status(404).json({ message: 'Không tìm thấy Spell Card' });
+    }
+
+    const friend = dataset.friendLookup.get(Number(friend_id || sc.friend_id));
+    if (!friend) {
+      return res.status(404).json({ message: 'Không tìm thấy nhân vật' });
+    }
+
+    // Gộp stat gốc với stat người dùng sửa tay trên form
+    const effectiveStats = {
+      ...friend.stats,
+      ...(custom_stats || {}),
+    };
+
+    const linesToEval = Array.isArray(custom_lines) && custom_lines.length > 0
+      ? custom_lines
+      : sc.bullet_lines;
+
+    // Dựng cardProfile nếu có chọn Story Card
+    let cardProfile = null;
+    if (storycard_id) {
+      const card = dataset.storyCardLookup.get(Number(storycard_id));
+      if (card) {
+        let chosenLuckOption = null;
+        if (luck_option_index !== undefined && luck_option_index !== null && Array.isArray(card.luck_effect_options)) {
+          chosenLuckOption =
+            card.luck_effect_options.find(
+              (opt) => Number(opt.option_index) === Number(luck_option_index)
+            ) || null;
+        }
+        cardProfile = buildStoryCardProfile(
+          card,
+          card.effects || [],
+          {
+            role: friend.role || '',
+            name: friend.name || '',
+            unit_tags: friend.unit_tags || [],
+          },
+          chosenLuckOption
+        );
+      }
+    }
+
+    const evaluation = evaluateSpellCardDamage(effectiveStats, linesToEval, cardProfile, {
+      mode: String(mode).toUpperCase(),
+      maxBoost: Number(max_boost),
+      preEffects: sc.pre_effects || [],
+      allowNegativeBuffs: true, // Cho phép debuff từ -10 đến 10
+      externalBuffs: external_buffs,
+      enemyStats: enemy_stats,
+    });
+
+    return res.json({
+      friend_id: friend.friend_id,
+      spellcard_id: sc.spellcard_id,
+      storycard_id: cardProfile ? cardProfile.storycard_id : null,
+      mode: String(mode).toUpperCase(),
+      max_boost: Number(max_boost),
+      total_damage: Number(evaluation.totalScore.toFixed(2)),
+      line_breakdown: evaluation.lineBreakdown,
+    });
+  } catch (err) {
+    console.error('Lỗi evaluateDamage:', err);
+    return res.status(500).json({ message: 'Lỗi tính toán sát thương' });
   }
 };
 
