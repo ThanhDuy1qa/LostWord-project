@@ -16,8 +16,9 @@ const normalizeFriend = (f) => {
     _searchCombined: `${name} ${f.universe || ''}`.toLowerCase(),
   };
 };
+const EMPTY_LIST = [];
 
-export const useFriendList = (externalList = []) => {
+export const useFriendList = (externalList = EMPTY_LIST) => {
   const hasExternal = Array.isArray(externalList) && externalList.length > 0;
   const [friendList, setFriendList] = useState(() =>
     hasExternal ? externalList : cachedFriends || []

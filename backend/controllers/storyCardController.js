@@ -17,7 +17,7 @@ const getWebpPath = (imageUrl) => {
 // 1. Lấy toàn bộ danh sách Story Card (Dùng SELECT * để tránh lỗi lệch tên cột SQL)
 const getAllStoryCards = async (req, res) => {
   try {
-    const [[cards], [baseEffects], [luckEffects]] = await Promise.all([
+    const [[cards], [baseEffects], [luckEffects], [normalStats], [exStats]] = await Promise.all([
       pool.query('SELECT * FROM storycard ORDER BY sort_order ASC, storycard_id ASC'),
       pool.query(`
         SELECT sce.*, eff.*
@@ -29,10 +29,11 @@ const getAllStoryCards = async (req, res) => {
         FROM storycardluckeffect scle
         LEFT JOIN effect eff ON scle.effect_code = eff.effect_code
         ORDER BY scle.luck_group ASC
-      `)
+      `),
+      pool.query('SELECT * FROM storycardstat'),
+      pool.query('SELECT * FROM storycardexstat')
     ]);
 
-    // Gom nhóm hiệu ứng theo storycard_id với độ phức tạp O(N)
     const effectsMap = {};
     for (const eff of baseEffects) {
       if (!effectsMap[eff.storycard_id]) effectsMap[eff.storycard_id] = [];
@@ -43,12 +44,21 @@ const getAllStoryCards = async (req, res) => {
       effectsMap[eff.storycard_id].push({ ...eff, is_luck: true });
     }
 
+    const statsMap = {};
+    for (const st of normalStats) {
+      statsMap[st.storycard_id] = { is_random: false, data: st };
+    }
+    for (const ex of exStats) {
+      statsMap[ex.storycard_id] = { is_random: true, data: ex };
+    }
+
     const enrichedCards = cards.map((card) => {
       const cardEffects = effectsMap[card.storycard_id] || [];
       return {
         ...card,
         is_luck: cardEffects.some((e) => e.is_luck),
-        effects: cardEffects
+        effects: cardEffects,
+        stats: statsMap[card.storycard_id] || null
       };
     });
 
@@ -58,7 +68,6 @@ const getAllStoryCards = async (req, res) => {
     res.status(500).json({ error: "Không thể lấy dữ liệu Story Card" });
   }
 };
-
 // Hàm dùng chung để lưu Effects và Stats cho Story Card
 const saveStoryCardRelations = async (connection, storycardId, effects, stats) => {
   if (effects && Array.isArray(effects)) {
