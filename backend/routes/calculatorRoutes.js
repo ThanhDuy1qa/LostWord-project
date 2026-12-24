@@ -11,5 +11,6 @@ router.get('/damage/friend/:friendId', calculatorController.getFriendForDamageCa
 router.get('/damage/default-storycard/:spellcardId', calculatorController.getDefaultStoryCardForSpell);
 // (Tùy chọn) Nếu bạn muốn tính toán ở Backend thay vì tính realtime ở Frontend:
 router.post('/damage/evaluate', calculatorController.evaluateDamage);
-
+router.get('/damage/friends', calculatorController.getFriendsListForCalc);
+router.get('/damage/storycards', calculatorController.getAllStoryCardsForCalc);
 module.exports = router;

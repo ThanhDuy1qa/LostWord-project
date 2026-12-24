@@ -1,25 +1,25 @@
 const express = require('express');
 const router = express.Router();
+const { adminOnly } = require('../middleware/adminOnly');
 const { 
   getAllStoryCards, addStoryCard, updateStoryCard, updateSortOrder, deleteStoryCard,
   getEffectDictionary, getStoryCardEffects, getStoryCardStats, getStoryCardById
 } = require('../controllers/storyCardController');
 
-// Destructuring đúng tên hàm và đúng tên file calculatorController
 const { getStoryCardBestUsers } = require('../controllers/calculatorController');
 
-// 1. CÁC ROUTE TĨNH PHẢI NẰM TRÊN CÙNG
+// --- CÁC API CÔNG KHAI (READ-ONLY) ---
 router.get('/dictionary/effects', getEffectDictionary);
 router.get('/', getAllStoryCards);
-router.post('/', addStoryCard);
-
-// 2. CÁC ROUTE CÓ BIẾN /:id NẰM BÊN DƯỚI
 router.get('/:id', getStoryCardById);
 router.get('/:id/effects', getStoryCardEffects);
 router.get('/:id/stats', getStoryCardStats);
 router.get('/:storycardId/best-users', getStoryCardBestUsers);
-router.put('/:id', updateStoryCard);
-router.patch('/:id/order', updateSortOrder);
-router.delete('/:id', deleteStoryCard);
+
+// --- CÁC API QUẢN TRỊ (Chỉ chạy khi ENABLE_ADMIN_API=true) ---
+router.post('/', adminOnly, addStoryCard);
+router.put('/:id', adminOnly, updateStoryCard);
+router.patch('/:id/order', adminOnly, updateSortOrder);
+router.delete('/:id', adminOnly, deleteStoryCard);
 
 module.exports = router;

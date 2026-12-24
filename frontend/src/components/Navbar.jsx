@@ -18,8 +18,6 @@ const Navbar = () => {
         { path: '/damage-calculator', label: 'Damage Calculator' },
       ],
     },
-    { path: '/tables', label: 'Tables' },
-    { path: '/lorepedia', label: 'Lorepedia' },
   ];
 
   const isActive = (item) => {

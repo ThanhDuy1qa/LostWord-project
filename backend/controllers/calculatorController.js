@@ -360,7 +360,7 @@ exports.getFriendForDamageCalc = async (req, res) => {
 };
 
 /**
- * 2. Lấy mặc định Story Card có Raw Damage cao nhất cho 1 Spell Card
+ * 2. Lấy danh sách Story Card gợi ý theo Raw Damage (mặc định chọn thẻ cao nhất)
  * GET /damage/default-storycard/:spellcardId
  */
 exports.getDefaultStoryCardForSpell = async (req, res) => {
@@ -378,28 +378,30 @@ exports.getDefaultStoryCardForSpell = async (req, res) => {
       return res.status(404).json({ message: 'Không tìm thấy nhân vật sở hữu Spell Card' });
     }
 
+    // Tăng limit từ 5 lên 30 để người dùng có danh sách chọn phong phú theo Raw Damage
     const result = rankStoryCardsForSpellCard(
       friend,
       sc.bullet_lines,
       dataset.allStoryCards,
-      5,
+      30,
       {
         target_type: sc.target_type,
         pre_effects: sc.pre_effects || [],
       }
     );
 
-    const bestRawCard = result.raw_damage?.top_cards?.[0] || null;
+    const topRawCards = result.raw_damage?.top_cards || [];
+
     return res.json({
       spellcard_id: sc.spellcard_id,
-      default_storycard: bestRawCard,
+      default_storycard: topRawCards[0] || null,
+      storycard_options: topRawCards, // Danh sách toàn bộ thẻ gợi ý theo Raw DMG
     });
   } catch (err) {
     console.error('Lỗi getDefaultStoryCardForSpell:', err);
     return res.status(500).json({ message: 'Lỗi tìm Story Card Raw Damage cao nhất' });
   }
 };
-
 /**
  * 3. Tính toán sát thương ở Backend với buff/debuff (-10..10), custom stats, enemy stats
  * POST /damage/evaluate
@@ -501,5 +503,53 @@ exports.evaluateDamage = async (req, res) => {
     return res.status(500).json({ message: 'Lỗi tính toán sát thương' });
   }
 };
+/**
+ * 0. Lấy danh sách nhân vật (tự dùng trong Damage Calculator)
+ * GET /damage/friends
+ */
+exports.getFriendsListForCalc = async (req, res) => {
+  try {
+    const dataset = await getDataset();
+    const list = dataset.allFriendsWithSpellCards.map((f) => ({
+      friend_id: f.friend_id,
+      name: f.name,
+      universe: f.universe,
+      role: f.role,
+      rarity_code: f.rarity_code,
+      is_rebirth: f.is_rebirth,
+      image_url: f.image_url,
+    }));
+    return res.json(list);
+  } catch (err) {
+    console.error('Lỗi getFriendsListForCalc:', err);
+    return res.status(500).json({ message: 'Lỗi tải danh sách nhân vật' });
+  }
+};
 
+/**
+ * Lấy toàn bộ danh sách Story Card để người dùng tự do tìm & chọn
+ * GET /damage/storycards
+ */
+exports.getAllStoryCardsForCalc = async (req, res) => {
+  try {
+    const dataset = await getDataset();
+    const list = dataset.allStoryCards.map((c) => ({
+      storycard_id: c.storycard_id,
+      name: c.name,
+      rarity: c.rarity,
+      image_url: c.image_url,
+      luck_options: Array.isArray(c.luck_effect_options)
+        ? c.luck_effect_options.map((opt) => ({
+            option_index: opt.option_index,
+            effects: opt.effects || [],
+          }))
+        : [],
+    }));
+    list.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+    return res.json(list);
+  } catch (err) {
+    console.error('Lỗi getAllStoryCardsForCalc:', err);
+    return res.status(500).json({ message: 'Lỗi tải danh sách Story Card' });
+  }
+};
 exports.clearOptimizerCache = clearOptimizerCache;

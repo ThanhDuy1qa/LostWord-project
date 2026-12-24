@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const { adminOnly } = require('../middleware/adminOnly');
 const { 
   getAllFriends, 
   addFriend, 
@@ -14,30 +15,21 @@ const {
   getBulletPropertiesDict
 } = require('../controllers/friendController');
 
-// 1. Lấy tất cả nhân vật & Thêm mới
+// --- CÁC API CÔNG KHAI (READ-ONLY) ---
 router.get('/', getAllFriends);
-router.post('/', addFriend);
-
-// 2. Lấy danh sách độ hiếm (Rarity)
 router.get('/rarities', getRarities);
-
 router.get('/bullet-properties-dict', getBulletPropertiesDict);
-
-// 3. Gợi ý Universe & Name
 router.get('/suggestions', getFriendSuggestions);
-
-// 4. Tìm & Đọc file JSON từ thư mục public/data/friends
-router.get('/json/:filename', getFriendJsonData);
-
-// 5. [BỔ SUNG] Lấy chi tiết & Lưu thuộc tính nâng cao cho useEditFriendDetail.js
 router.get('/:id/details', getFriendById);
-router.put('/:id/details', updateFriendDetails);
-router.post('/:id/save', updateFriendDetails); // Giữ dự phòng cho request POST nếu có
-
-// 6. Cập nhật thông tin cơ bản / Thứ tự / Xóa (Cho useEditCharacter.js)
 router.get('/:id', getFriendById);
-router.put('/:id', updateFriend); 
-router.patch('/:id/order', updateSortOrder);
-router.delete('/:id', deleteFriend);
+
+// --- CÁC API QUẢN TRỊ (Chỉ chạy khi ENABLE_ADMIN_API=true) ---
+router.get('/json/:filename', adminOnly, getFriendJsonData);
+router.post('/', adminOnly, addFriend);
+router.put('/:id/details', adminOnly, updateFriendDetails);
+router.post('/:id/save', adminOnly, updateFriendDetails);
+router.put('/:id', adminOnly, updateFriend); 
+router.patch('/:id/order', adminOnly, updateSortOrder);
+router.delete('/:id', adminOnly, deleteFriend);
 
 module.exports = router;
