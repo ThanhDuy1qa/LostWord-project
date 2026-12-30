@@ -1,6 +1,6 @@
 import React, { memo, useMemo } from 'react';
 import { FIELD_STAT_OPTIONS } from '../utils/friendParsers';
-import { resolveEffectIcon } from '../utils/iconResolver';
+import { resolveEffectIcon, canEffectBePermanent } from '../utils/iconResolver';
 import {
   EFFECT_TARGETS,
   SYNC_STAT_OPTIONS,
@@ -24,6 +24,7 @@ const calcRecurring = (code, duration, isInfinite) =>
 
 const getSwitchedEffectPatch = (upperNew, eff, selectedDict, currentGroup) => {
   const group = selectedDict?.effect_group || selectedDict?.ui_group || currentGroup;
+  const allowPerm = canEffectBePermanent(upperNew, group);
   const base = {
     effect_code: selectedDict?.effect_code || upperNew,
     ui_group: group,
@@ -34,20 +35,22 @@ const getSwitchedEffectPatch = (upperNew, eff, selectedDict, currentGroup) => {
     base_value: 0,
     value: eff.value,
     duration: eff.duration || 3,
+    is_infinite: allowPerm ? eff.is_infinite || 0 : 0,
     sync_from_stat: '',
     sync_to_stat: '',
     effect_text: selectedDict?.effect_name || eff.effect_text || upperNew,
   };
 
   if (upperNew === 'FIELD_EFFECT') {
-    return { ...base, target: 'FIELD', field_stat: eff.field_stat || 'YANG_ATK', base_value: eff.base_value ?? -50, value: eff.value ?? 50 };
+    return { ...base, is_infinite: 0, target: 'FIELD', field_stat: eff.field_stat || 'YANG_ATK', base_value: eff.base_value ?? -50, value: eff.value ?? 50 };
   }
   if (upperNew === 'SECRET_SEAL') {
-    return { ...base, target: 'ALLIES', field_stat: eff.field_stat || 'YIN_ATK', value: 200 };
+    return { ...base, is_infinite: 0, target: 'ALLIES', field_stat: eff.field_stat || 'YIN_ATK', value: 200 };
   }
   if (upperNew === 'ANTIPHASE') {
     return {
       ...base,
+      is_infinite: 0,
       target: 'ALLIES',
       field_stat: eff.field_stat || 'Yang ATK',
       base_value: eff.base_value ?? -50,
@@ -59,6 +62,7 @@ const getSwitchedEffectPatch = (upperNew, eff, selectedDict, currentGroup) => {
   if (upperNew === 'STAT_SYNC') {
     return {
       ...base,
+      is_infinite: 0,
       target: 'ALLIES',
       value: eff.value ?? 50,
       sync_from_stat: eff.sync_from_stat || 'Yang ATK',
@@ -68,6 +72,7 @@ const getSwitchedEffectPatch = (upperNew, eff, selectedDict, currentGroup) => {
   if (SCALING_CODES.has(upperNew)) {
     return {
       ...base,
+      is_infinite: 0,
       direction: eff.direction || 'UP',
       target: 'ALLIES',
       field_stat: eff.field_stat || 'DMG (%)',
@@ -77,19 +82,20 @@ const getSwitchedEffectPatch = (upperNew, eff, selectedDict, currentGroup) => {
     };
   }
   if (upperNew === 'SPELL_CD_DELAY') {
-    return { ...base, direction: 'DOWN', target: 'ENEMIES', value: 1, duration: 1 };
+    return { ...base, is_infinite: 0, direction: 'DOWN', target: 'ENEMIES', value: 1, duration: 1 };
   }
   if (NO_VALUE_CODES.has(upperNew)) {
     const isTurnless = upperNew === 'QUICK' || upperNew === 'CHARGE';
     return {
       ...base,
+      is_infinite: 0,
       value: 0,
       target: isTurnless ? 'SELF' : 'ENEMIES',
       duration: isTurnless ? 0 : (eff.duration || 2),
     };
   }
   if (RECURRING_CODES.has(upperNew)) {
-    return { ...base, duration: 0 };
+    return { ...base, is_infinite: 0, duration: 0 };
   }
   return base;
 };
@@ -147,14 +153,34 @@ const EffectRowItem = ({
   const dictMatch = upperCode ? dictMap.get(upperCode) : null;
   const currentGroup = eff.ui_group || eff.effect_group || dictMatch?.effect_group || dictMatch?.ui_group || '';
   const availableEffects = groupedEffects.get(currentGroup) || [];
+  const allowPermanent = canEffectBePermanent(upperCode, currentGroup);
 
   const { src: iconSrc, fallback: iconFallback } = useMemo(
     () => resolveEffectIcon({ eff, dictMatch, dictList: effectDict, context: effectiveContext }),
     [eff, dictMatch, effectDict, effectiveContext]
   );
 
+  // Ẩn các hiệu ứng +0 / 0 (trừ các effect không có value, field, antiphase, scaling hoặc khi người dùng đang gõ dở)
+  const isZeroValueHidden =
+    Boolean(upperCode) &&
+    !flags.isNoValue &&
+    !flags.isField &&
+    !flags.isAntiphase &&
+    !flags.isScaling &&
+    eff.value !== '' &&
+    eff.value !== '-' &&
+    eff.value !== '+' &&
+    eff.value !== undefined &&
+    eff.value !== null &&
+    Number(eff.value) === 0;
+
+  if (isZeroValueHidden) {
+    return null;
+  }
+
   const handleFieldChange = (field, value) => {
     const next = { ...eff, [field]: value };
+    if (!allowPermanent) next.is_infinite = 0;
     next.is_recurring = calcRecurring(next.effect_code, next.duration, next.is_infinite);
     onChange(next);
   };
@@ -172,7 +198,7 @@ const EffectRowItem = ({
       ...eff,
       ...patch,
       effect_code: newCode,
-      is_recurring: calcRecurring(upperNew, patch.duration, eff.is_infinite),
+      is_recurring: calcRecurring(upperNew, patch.duration, patch.is_infinite),
     });
   };
 
@@ -202,7 +228,6 @@ const EffectRowItem = ({
     </select>
   );
 
-  // Đảm bảo nếu DB đang lưu sẵn 1 giá trị field_stat chưa có trong SCALING_STAT_OPTIONS vẫn hiển thị được
   const scalingOptions = useMemo(() => {
     const currentStat = eff.field_stat;
     if (currentStat && !SCALING_STAT_OPTIONS.includes(currentStat)) {
@@ -257,7 +282,7 @@ const EffectRowItem = ({
         <>
           <select
             value={currentGroup}
-            onChange={(e) => onChange({ ...eff, ui_group: e.target.value, effect_group: e.target.value, effect_code: '', is_recurring: 0 })}
+            onChange={(e) => onChange({ ...eff, ui_group: e.target.value, effect_group: e.target.value, effect_code: '', is_infinite: 0, is_recurring: 0 })}
             className="w-[130px] flex-shrink-0 bg-[#101013] border border-[#453E36] rounded p-1.5 outline-none text-xs text-[#DFD5C0] focus:border-[#C8A464]"
           >
             <option value="">Select Group</option>
@@ -533,42 +558,45 @@ const EffectRowItem = ({
         </>
       )}
 
-      {/* TURN & INFINITE */}
+      {/* TURN & INFINITE (chỉ hiện INF cho các hiệu ứng Status) */}
       <div className="flex items-center gap-1 flex-shrink-0">
         <div className="flex items-center gap-1 w-[70px]">
           <span className="text-[10px] text-[#9E917A]">Turn:</span>
           <input
             type="number"
-            disabled={Boolean(eff.is_infinite)}
-            value={eff.is_infinite ? 0 : (eff.duration ?? 3)}
+            disabled={allowPermanent && Boolean(eff.is_infinite)}
+            value={allowPermanent && eff.is_infinite ? 0 : (eff.duration ?? 3)}
             onChange={(e) => handleFieldChange('duration', parseInt(e.target.value, 10) || 0)}
             className={`w-full border rounded p-1 text-xs text-center font-bold outline-none ${
-              eff.is_infinite
+              allowPermanent && eff.is_infinite
                 ? 'bg-[#1D1B18] border-[#332E29] text-[#6E655B] cursor-not-allowed'
                 : 'bg-[#101013] border-[#453E36] text-[#EDE6D6] focus:border-[#C8A464]'
             }`}
           />
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            const nextVal = eff.is_infinite ? 0 : 1;
-            const nextDuration = nextVal === 1 ? 0 : (eff.duration || 3);
-            onChange({
-              ...eff,
-              is_infinite: nextVal,
-              duration: nextDuration,
-              is_recurring: calcRecurring(eff.effect_code, nextDuration, nextVal),
-            });
-          }}
-          className={`px-2 py-1 rounded text-[11px] font-bold transition-all border ${
-            eff.is_infinite
-              ? 'bg-[#2E2538] border-[#7E5FA1] text-[#DFC8F7]'
-              : 'bg-[#101013] border-[#383430] text-[#7A7267] hover:text-[#DFD5C0]'
-          }`}
-        >
-          INF
-        </button>
+
+        {allowPermanent && (
+          <button
+            type="button"
+            onClick={() => {
+              const nextVal = eff.is_infinite ? 0 : 1;
+              const nextDuration = nextVal === 1 ? 0 : (eff.duration || 3);
+              onChange({
+                ...eff,
+                is_infinite: nextVal,
+                duration: nextDuration,
+                is_recurring: calcRecurring(eff.effect_code, nextDuration, nextVal),
+              });
+            }}
+            className={`px-2 py-1 rounded text-[11px] font-bold transition-all border ${
+              eff.is_infinite
+                ? 'bg-[#2E2538] border-[#7E5FA1] text-[#DFC8F7]'
+                : 'bg-[#101013] border-[#383430] text-[#7A7267] hover:text-[#DFD5C0]'
+            }`}
+          >
+            INF
+          </button>
+        )}
       </div>
 
       {flags.isSecretSeal && isSkill && onAddSystemMod && (

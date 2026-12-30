@@ -14,8 +14,9 @@ const Navbar = () => {
       path: '/features',
       label: 'Features',
       children: [
-        { path: '/features', label: 'Tất cả tính năng' },
+        { path: '/friend-search', label: 'Character Search' }, // <-- Thêm dòng này
         { path: '/damage-calculator', label: 'Damage Calculator' },
+        { path: '/speed-calculator', label: 'Speed Calculator' },
       ],
     },
   ];

@@ -163,7 +163,6 @@ const Home = () => {
         </h1>
 
         <p className="text-gray-100 text-xs sm:text-base md:text-lg max-w-xl sm:max-w-2xl font-normal leading-relaxed drop-shadow-[0_2px_10px_rgba(0,0,0,0.95)]">
-          Hệ thống tra cứu cơ sở dữ liệu chi tiết Nhân Vật, Kỹ Năng, Spell Card và bộ sưu tập Story Card Touhou LostWord đầy đủ nhất.
         </p>
 
         {/* Gợi ý chạm xem ảnh trên mobile */}

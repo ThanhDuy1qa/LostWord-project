@@ -291,14 +291,23 @@ const renderEffectText = (eff, effectDict = []) => {
     );
   }
 
+  const isNoValueEffect =
+    ['QUICK', 'CHARGE', 'STUN', 'GRAZE', 'BIND', 'FREEZE', 'BURN', 'POISON', 'PARALYZE', 'BLIND'].includes(code) ||
+    val === 0;
+
   return (
     <>
-      <span className="text-cyan-300 font-semibold">[{target}]</span> {name}{' '}
-      <span className={eff.direction === 'DOWN' ? 'text-rose-400 font-bold' : 'text-emerald-400 font-bold'}>
-        {sign}
-        {val}
-        {unitSuffix}
-      </span>
+      <span className="text-cyan-300 font-semibold">[{target}]</span> {name}
+      {!isNoValueEffect && (
+        <>
+          {' '}
+          <span className={eff.direction === 'DOWN' ? 'text-rose-400 font-bold' : 'text-emerald-400 font-bold'}>
+            {sign}
+            {val}
+            {unitSuffix}
+          </span>
+        </>
+      )}
       <span className="text-gray-300">{turnText}</span>
     </>
   );

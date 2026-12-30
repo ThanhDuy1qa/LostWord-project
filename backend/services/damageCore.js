@@ -404,10 +404,28 @@ function evaluateSpellCardDamage(unitStats, lines, cardProfile = null, options =
     }
 
     // 3. Element multiplier (hỗ trợ Ability + Skill Effective/Resist)
+    // 3. Element multiplier (ưu tiên từng hệ trong enemy.ele_mults, hỗ trợ Ability + Skill Effective/Resist)
     const eleCode = normalizeElementCode(line.element);
     const bulletCode = String(line.bullet_type || '').toUpperCase();
-    const overrideEle = enemy.ele_mult_override;
     const eleMatchupOpts = options.eleMatchupOpts || ability;
+
+    // Chuẩn hóa key của enemy.ele_mults (Fire -> FIRE) để tra cứu không phân biệt hoa/thường
+    let specificEleMult = undefined;
+    if (enemy.ele_mults && typeof enemy.ele_mults === 'object') {
+      const matchedKey = Object.keys(enemy.ele_mults).find(
+        (k) => normalizeElementCode(k) === eleCode
+      );
+      if (matchedKey !== undefined) {
+        specificEleMult = enemy.ele_mults[matchedKey];
+      }
+    }
+
+    // Ưu tiên hệ số riêng của từng hệ -> nếu không có mới fallback về ele_mult_override
+    const overrideEle =
+      specificEleMult !== undefined && specificEleMult !== null
+        ? specificEleMult
+        : enemy.ele_mult_override;
+
     let eleMult = 1.0;
 
     if (overrideEle !== undefined && overrideEle !== null && Number(overrideEle) > 0) {

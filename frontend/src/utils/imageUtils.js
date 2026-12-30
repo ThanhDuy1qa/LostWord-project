@@ -258,6 +258,27 @@ const FIELD_STAT_FILE_MAP = {
   SHARP: 'Sharp',
 };
 
+const ELEMENT_CODE_MAP = {
+  FIRE: 'FI',
+  WATER: 'WA',
+  WOOD: 'WO',
+  METAL: 'ME',
+  EARTH: 'EA',
+  SUN: 'SU',
+  MOON: 'MO',
+  STAR: 'ST',
+  NO: 'NO',
+};
+
+/**
+ * Lấy icon nguyên tố dạng 2 ký tự (.png) từ /image/element/
+ */
+export const getElementIconUrl = (element = '') => {
+  if (!element) return '';
+  const upper = String(element).trim().toUpperCase();
+  const code = ELEMENT_CODE_MAP[upper] || upper.slice(0, 2);
+  return toCloudImageUrl(`/image/element/${code}.png`);
+};
 /**
  * Tự động trả về đường dẫn icon chuẩn cho FIELD_EFFECT và SECRET_SEAL
  */
@@ -269,4 +290,26 @@ export const getFieldOrSealIconUrl = (effectCode, fieldStat = '', direction = 'U
   const dirPart = direction === 'DOWN' ? 'Down' : 'Up';
 
   return toCloudImageUrl(`/image/inline/${prefix}${statPart}${dirPart}.webp`);
+};
+
+/**
+ * Chèn tham số biến đổi vào URL Cloudinary ngay sau /image/upload/
+ * Giữ nguyên nếu là ảnh local, link ngoài, hoặc đã có sẵn transform đó
+ */
+export const applyCloudinaryTransform = (url = '', transform = '') => {
+  if (!url || !transform) return url;
+  const cleanTransform = String(transform).replace(/^\/+|\/+$/g, '');
+  if (!cleanTransform) return url;
+
+  const uploadMarker = '/image/upload/';
+  if (!url.includes('res.cloudinary.com')) return url;
+
+  const markerIndex = url.indexOf(uploadMarker);
+  if (markerIndex === -1) return url;
+
+  const prefix = url.slice(0, markerIndex + uploadMarker.length);
+  const rest = url.slice(markerIndex + uploadMarker.length);
+
+  if (rest.startsWith(`${cleanTransform}/`)) return url;
+  return `${prefix}${cleanTransform}/${rest}`;
 };

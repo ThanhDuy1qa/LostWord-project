@@ -12,7 +12,8 @@ const {
   getFriendJsonData,
   getFriendById,
   updateFriendDetails,
-  getBulletPropertiesDict
+  getBulletPropertiesDict,
+  getFriendsSearchIndex
 } = require('../controllers/friendController');
 
 // --- CÁC API CÔNG KHAI (READ-ONLY) ---
@@ -20,6 +21,9 @@ router.get('/', getAllFriends);
 router.get('/rarities', getRarities);
 router.get('/bullet-properties-dict', getBulletPropertiesDict);
 router.get('/suggestions', getFriendSuggestions);
+router.get('/search-index', getFriendsSearchIndex);
+
+
 router.get('/:id/details', getFriendById);
 router.get('/:id', getFriendById);
 

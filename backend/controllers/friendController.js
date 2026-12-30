@@ -12,9 +12,14 @@ let cachedFriendsList = null;
 let cachedFriendsTime = 0;
 const FRIENDS_CACHE_TTL = 60 * 60 * 1000; // Cache danh sách nhân vật 1 giờ (tự xóa khi có thêm/sửa/xóa)
 
+let cachedSearchIndex = null;
+let cachedSearchIndexTime = 0;
+
 const invalidateFriendsCache = () => {
   cachedFriendsList = null;
   cachedFriendsTime = 0;
+  cachedSearchIndex = null;
+  cachedSearchIndexTime = 0;
 };
 
 const getValidEffectCodes = async (connection) => {
@@ -87,8 +92,8 @@ const formatBulletPropertyText = (row) => {
   }
 
   if (cat === 'IMPACT') {
-  return tpl.replace('{target}', formatTargetDisplay(row.target));
-}
+    return tpl.replace('{target}', formatTargetDisplay(row.target));
+  }
 
   if (cat === 'ANOMALY') {
     const subMap = {
@@ -329,6 +334,7 @@ const normalizeBulletPropertyRow = (prop, bulletPropByCode, validEffectCodes) =>
 
   return null;
 };
+
 const mapFolder = (u) => {
   if (!u) return '';
   return u.replaceAll('>', '__').replaceAll('<', '_').replaceAll('#', '%');
@@ -454,25 +460,26 @@ const getAllFriends = async (req, res) => {
     res.status(500).json({ error: "Không thể lấy dữ liệu nhân vật" });
   }
 };
+
 // 2. Thêm nhân vật
 const addFriend = async (req, res) => {
   try {
     const { name, rarity_code, universe, role, image_url, is_rebirth, base_friend_id } = req.body;
 
     if (is_rebirth) {
-  const [existing] = await pool.query(
-    `SELECT friend_id FROM friend 
-     WHERE is_rebirth = 1 
-       AND (
-         (base_friend_id IS NOT NULL AND base_friend_id = ?) 
-         OR (universe = ? AND LOWER(name) = LOWER(?))
-       )`,
-    [base_friend_id || 0, universe || '', name || '']
-  );
-  if (existing.length > 0) {
-    return res.status(400).json({ error: "Nhân vật tái sinh đã tồn tại" });
-  }
-}
+      const [existing] = await pool.query(
+        `SELECT friend_id FROM friend 
+         WHERE is_rebirth = 1 
+           AND (
+             (base_friend_id IS NOT NULL AND base_friend_id = ?) 
+             OR (universe = ? AND LOWER(name) = LOWER(?))
+           )`,
+        [base_friend_id || 0, universe || '', name || '']
+      );
+      if (existing.length > 0) {
+        return res.status(400).json({ error: "Nhân vật tái sinh đã tồn tại" });
+      }
+    }
     if (universe) {
       const folderName = mapFolder(universe);
       const universeDirPath = path.join(ROOT_DIR, folderName);
@@ -590,7 +597,6 @@ const updateSortOrder = async (req, res) => {
 };
 
 // 5. Xóa nhân vật
-// 5. Xóa nhân vật (An toàn với image_url NULL & khóa ngoại MySQL)
 const deleteFriend = async (req, res) => {
   const { id } = req.params;
   const connection = await pool.getConnection();
@@ -598,7 +604,6 @@ const deleteFriend = async (req, res) => {
   try {
     await connection.beginTransaction();
 
-    // 1. Lấy thông tin ảnh trước khi xóa (tránh lỗi null.split)
     const [oldRecords] = await connection.query(
       'SELECT image_url, universe FROM friend WHERE friend_id = ?',
       [id]
@@ -611,7 +616,6 @@ const deleteFriend = async (req, res) => {
     const oldImageUrl = oldRecords[0].image_url || '';
     const oldUniverse = oldRecords[0].universe || '';
 
-    // 2. Xóa các bảng dữ liệu con để không bị lỗi Foreign Key Constraint
     const [scRows] = await connection.query(
       'SELECT spellcard_id FROM spellcard WHERE friend_id = ?',
       [id]
@@ -638,10 +642,8 @@ const deleteFriend = async (req, res) => {
     await connection.query('DELETE FROM friendtag WHERE friend_id = ?', [id]);
     await connection.query('DELETE FROM friendstat WHERE friend_id = ?', [id]);
 
-    // Ngắt liên kết nếu có bản Rebirth đang trỏ về nhân vật này
     await connection.query('UPDATE friend SET base_friend_id = NULL WHERE base_friend_id = ?', [id]);
 
-    // 3. Xóa nhân vật trong bảng friend
     const [result] = await connection.query('DELETE FROM friend WHERE friend_id = ?', [id]);
     if (result.affectedRows === 0) {
       await connection.rollback();
@@ -650,7 +652,6 @@ const deleteFriend = async (req, res) => {
 
     await connection.commit();
 
-    // 4. Xóa file ảnh cục bộ nếu có (bỏ qua nếu rỗng hoặc không tồn tại)
     const rawFileName = String(oldImageUrl)
       .split('/')
       .pop()
@@ -890,7 +891,7 @@ const getFriendById = async (req, res) => {
         effectsMap[e.spellcard_id].push(e);
       });
 
-     const bulletsMap = {};
+      const bulletsMap = {};
       bullets.forEach(b => {
         if (!bulletsMap[b.spellcard_id]) bulletsMap[b.spellcard_id] = [];
         const pwr = Number(b.pwr ?? 0);
@@ -1405,6 +1406,273 @@ const updateFriendDetails = async (req, res) => {
   }
 };
 
+// 11. Search Index (hỗ trợ lọc Elements & Bullets theo ALL / LW x Any / Solo / All)
+const getFriendsSearchIndex = async (req, res) => {
+  try {
+    const now = Date.now();
+    if (cachedSearchIndex && now - cachedSearchIndexTime < FRIENDS_CACHE_TTL) {
+      res.set('Cache-Control', 'public, max-age=1800, stale-while-revalidate=3600');
+      return res.status(200).json(cachedSearchIndex);
+    }
+
+    const [
+      [friends],
+      [tags],
+      [skillEffs],
+      [abilities],
+      [passives],
+      [spellcards],
+      [scEffects],
+      [bullets],
+      [bulletProps],
+      [killers]
+    ] = await Promise.all([
+      pool.query(`
+        SELECT f.friend_id, f.name, f.universe, f.role, f.rarity_code, f.is_rebirth, f.switch_effect,
+               COALESCE(NULLIF(f.image_url, ''), base.image_url) AS image_url
+        FROM friend f
+        LEFT JOIN friend base ON f.base_friend_id = base.friend_id
+        ORDER BY f.is_rebirth ASC, f.sort_order ASC, f.friend_id ASC
+      `),
+      pool.query('SELECT friend_id, tag_name FROM friendtag'),
+      pool.query('SELECT friend_id, effect_code, target, direction, trigger_type, field_stat, extra_text FROM friendskilleffect'),
+      pool.query('SELECT friend_id, effect_code, target, direction, trigger_type, barrier_types FROM friendability'),
+      pool.query('SELECT friend_id, effect_code, target, direction, trigger_type, condition_text FROM friendpassive'),
+      pool.query('SELECT spellcard_id, friend_id, card_index, card_title, target_type FROM spellcard'),
+      pool.query('SELECT spellcard_id, effect_code, target, direction FROM spellcardeffect'),
+      pool.query('SELECT bullet_id, spellcard_id, element, bullet_type, damage_type FROM bulletline'),
+      pool.query('SELECT bullet_id, property_code, sub_type, target, effect_code FROM bulletproperty'),
+      pool.query('SELECT bullet_id, killer_name FROM bulletkiller')
+    ]);
+
+    const byId = new Map();
+    const scToFriend = new Map();
+    const bulletToSc = new Map();
+
+    for (const f of friends) {
+      byId.set(f.friend_id, {
+        friend_id: f.friend_id,
+        name: f.name,
+        universe: f.universe,
+        role: f.role,
+        rarity_code: f.rarity_code,
+        is_rebirth: f.is_rebirth,
+        image_url: f.image_url,
+        tags: new Set(),
+        effects: new Set(),
+        abilities: new Set(),
+        anomalies: new Set(),
+
+        // Mọi spell (thường + LW)
+        elements_all: new Set(),
+        elements_solo: new Set(),
+        elements_all_target: new Set(),
+        bullet_types: new Set(),
+        bullets_solo: new Set(),
+        bullets_all_target: new Set(),
+
+        // Riêng Last Word (LW)
+        elements_lw: new Set(),
+        elements_lw_solo: new Set(),
+        elements_lw_all_target: new Set(),
+        bullets_lw: new Set(),
+        bullets_lw_solo: new Set(),
+        bullets_lw_all_target: new Set(),
+
+        damage_types: new Set(),
+        killers: new Set(),
+        textParts: [f.name, f.universe, f.role, f.rarity_code, f.switch_effect || '']
+      });
+    }
+
+    // Gom tags
+    for (const t of tags) {
+      const item = byId.get(t.friend_id);
+      if (!item) continue;
+      item.tags.add(t.tag_name);
+      item.textParts.push(t.tag_name);
+    }
+
+    // Gom Skill effects
+    for (const e of skillEffs) {
+      const item = byId.get(e.friend_id);
+      if (!item) continue;
+      const code = String(e.effect_code || '').toUpperCase();
+      const target = String(e.target || '').toUpperCase();
+      const dir = String(e.direction || 'UP').toUpperCase();
+      if (code) {
+        item.effects.add(code);
+        item.effects.add(`${code}:${dir}`);
+        item.effects.add(`${code}:${target}`);
+        if (code.startsWith('ANOMALY_')) {
+          item.anomalies.add(`${code.replace('ANOMALY_', '')}:${target}`);
+        }
+      }
+      if (e.field_stat) item.textParts.push(e.field_stat);
+      if (e.extra_text) item.textParts.push(e.extra_text);
+    }
+
+    // Gom Ability
+    for (const a of abilities) {
+      const item = byId.get(a.friend_id);
+      if (!item) continue;
+      const code = String(a.effect_code || '').toUpperCase();
+      if (code) {
+        item.abilities.add(code);
+        item.effects.add(code);
+      }
+      if (a.barrier_types) {
+        item.abilities.add(String(a.barrier_types).toUpperCase());
+        item.textParts.push(a.barrier_types);
+      }
+    }
+
+    // Gom Passive
+    for (const p of passives) {
+      const item = byId.get(p.friend_id);
+      if (!item) continue;
+      if (p.effect_code) item.effects.add(String(p.effect_code).toUpperCase());
+      if (p.condition_text) item.textParts.push(p.condition_text);
+    }
+
+    // Map spellcard -> friend_id & tìm Last Word (card_index cao nhất của mỗi nhân vật)
+    const maxCardIndex = new Map();
+    for (const sc of spellcards) {
+      scToFriend.set(sc.spellcard_id, sc);
+      const item = byId.get(sc.friend_id);
+      if (item && sc.card_title) item.textParts.push(sc.card_title);
+      const curMax = maxCardIndex.get(sc.friend_id) || 0;
+      if (sc.card_index > curMax) maxCardIndex.set(sc.friend_id, sc.card_index);
+    }
+
+    for (const e of scEffects) {
+      const sc = scToFriend.get(e.spellcard_id);
+      if (!sc) continue;
+      const item = byId.get(sc.friend_id);
+      if (!item) continue;
+      const code = String(e.effect_code || '').toUpperCase();
+      const target = String(e.target || '').toUpperCase();
+      if (code) {
+        item.effects.add(code);
+        item.effects.add(`${code}:${target}`);
+        if (code.startsWith('ANOMALY_')) {
+          item.anomalies.add(`${code.replace('ANOMALY_', '')}:${target}`);
+        }
+      }
+    }
+
+    for (const b of bullets) {
+      const sc = scToFriend.get(b.spellcard_id);
+      if (!sc) continue;
+      bulletToSc.set(b.bullet_id, sc);
+      const item = byId.get(sc.friend_id);
+      if (!item) continue;
+
+      const isLW = sc.card_index === maxCardIndex.get(sc.friend_id);
+      const rawTarget = String(sc.target_type || '').trim().toUpperCase();
+      const isAll = rawTarget === 'ALL' || rawTarget.includes('ALL');
+      const isSolo = rawTarget === 'SOLO' || rawTarget.includes('SOLO');
+
+      if (b.element) {
+        let el = String(b.element).trim().toUpperCase().replace(/\s+/g, '_');
+        if (el === 'NO_ELEMENT' || el === 'NONE') el = 'NO';
+
+        item.elements_all.add(el);
+        if (isSolo) item.elements_solo.add(el);
+        if (isAll) item.elements_all_target.add(el);
+
+        if (isLW) {
+          item.elements_lw.add(el);
+          if (isSolo) item.elements_lw_solo.add(el);
+          if (isAll) item.elements_lw_all_target.add(el);
+        }
+      }
+
+      if (b.bullet_type) {
+        const bt = String(b.bullet_type).trim().toUpperCase();
+
+        item.bullet_types.add(bt);
+        if (isSolo) item.bullets_solo.add(bt);
+        if (isAll) item.bullets_all_target.add(bt);
+
+        if (isLW) {
+          item.bullets_lw.add(bt);
+          if (isSolo) item.bullets_lw_solo.add(bt);
+          if (isAll) item.bullets_lw_all_target.add(bt);
+        }
+      }
+
+      if (b.damage_type) item.damage_types.add(String(b.damage_type).toUpperCase());
+    }
+
+    for (const bp of bulletProps) {
+      const sc = bulletToSc.get(bp.bullet_id);
+      if (!sc) continue;
+      const item = byId.get(sc.friend_id);
+      if (!item) continue;
+      const pCode = String(bp.property_code || '').toUpperCase();
+      const target = String(bp.target || '').toUpperCase();
+      if (pCode) item.effects.add(pCode);
+      if (pCode === 'BARRIER_ANOMALY' && bp.sub_type) {
+        item.anomalies.add(`${String(bp.sub_type).toUpperCase()}:${target}`);
+      }
+      if (bp.effect_code) {
+        item.effects.add(String(bp.effect_code).toUpperCase());
+      }
+    }
+
+    for (const k of killers) {
+      const sc = bulletToSc.get(k.bullet_id);
+      if (!sc) continue;
+      const item = byId.get(sc.friend_id);
+      if (!item) continue;
+      item.killers.add(k.killer_name);
+      item.textParts.push(k.killer_name);
+    }
+
+    const result = Array.from(byId.values()).map((it) => ({
+      friend_id: it.friend_id,
+      name: it.name,
+      universe: it.universe,
+      role: it.role,
+      rarity_code: it.rarity_code,
+      is_rebirth: it.is_rebirth,
+      image_url: it.image_url,
+      tags: Array.from(it.tags),
+      effects: Array.from(it.effects),
+      abilities: Array.from(it.abilities),
+      anomalies: Array.from(it.anomalies),
+
+      elements_all: Array.from(it.elements_all),
+      elements_solo: Array.from(it.elements_solo),
+      elements_all_target: Array.from(it.elements_all_target),
+      elements_lw: Array.from(it.elements_lw),
+      elements_lw_solo: Array.from(it.elements_lw_solo),
+      elements_lw_all_target: Array.from(it.elements_lw_all_target),
+
+      bullet_types: Array.from(it.bullet_types),
+      bullets_solo: Array.from(it.bullets_solo),
+      bullets_all_target: Array.from(it.bullets_all_target),
+      bullets_lw: Array.from(it.bullets_lw),
+      bullets_lw_solo: Array.from(it.bullets_lw_solo),
+      bullets_lw_all_target: Array.from(it.bullets_lw_all_target),
+
+      damage_types: Array.from(it.damage_types),
+      killers: Array.from(it.killers),
+      search_text: it.textParts.join(' ').toLowerCase()
+    }));
+
+    cachedSearchIndex = result;
+    cachedSearchIndexTime = now;
+
+    res.set('Cache-Control', 'public, max-age=1800, stale-while-revalidate=3600');
+    res.status(200).json(result);
+  } catch (error) {
+    console.error('Lỗi tạo Search Index nhân vật:', error);
+    res.status(500).json({ error: 'Không thể tải dữ liệu lọc nhân vật' });
+  }
+};
+
 module.exports = {
   getAllFriends,
   addFriend,
@@ -1419,5 +1687,6 @@ module.exports = {
   getFriendDetail: getFriendById,
   updateFriendDetails,
   updateFriendDetail: updateFriendDetails,
-  getBulletPropertiesDict
+  getBulletPropertiesDict,
+  getFriendsSearchIndex
 };

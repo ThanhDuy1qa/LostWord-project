@@ -166,7 +166,11 @@ export const inferEffectCode = (rawText, currentCode = '', sortedEffectDict = []
   if (/syncs?\s*\+?[\d.]+%?/i.test(text)) return 'STAT_SYNC';
   if (/\bresonance\b|per\s+front\s+guard/i.test(text)) return 'RESONANCE';
   if (/\bshowtime\b|per\s+lw\s+live/i.test(text)) return 'SHOWTIME';
+  if (/per\s+class\s+in\s+party/i.test(text)) return 'CONCERT';
   if (/\bbuddies\b|\d+(?:\.\d+)?%\s*\+\s*\d+(?:\.\d+)?%\s*per\s+(?:[\w-]+\s+)*yukkuri/i.test(text)) return 'BUDDIES';
+  if (/per\s+class\s+in\s+party/i.test(text)) {
+  return 'CONCERT';
+}
   if (/\bteamwork\b|per\s+(?:[\w-]+\s+)*yukkuri/i.test(text)) return 'TEAMWORK';
   if (/delay\s+spell\s*(?:counter\s*)?cds?|spell\s*cooldown/i.test(text)) return 'SPELL_CD_DELAY';
   if (/\b(solo|all)\s*resist\b/i.test(text)) return 'ALL_RESIST';

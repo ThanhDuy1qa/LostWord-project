@@ -1,0 +1,23 @@
+# DANH SÁCH FILE JSON KHÔNG TRÙNG VỚI DATABASE (20 file)
+# Thời gian chạy: 2026-12-29T15:51:46.916Z
+
+AA_Flan.json | Universe: A&A | Name: Flan | Rebirth: 0
+AA_Satori.json | Universe: A&A | Name: Satori | Rebirth: 0
+C3qt_Junko.json | Universe: C3' | Name: Junko | Rebirth: 0
+C3qt_Urumi.json | Universe: C3' | Name: Urumi | Rebirth: 0
+C5gt_Zanmu.json | Universe: C5> | Name: Zanmu | Rebirth: 0
+D8.min5_Flandre.json | Universe: D8-5 | Name: Flandre | Rebirth: 0
+D8.min5_Marisa.json | Universe: D8-5 | Name: Marisa | Rebirth: 0
+D8.min5_Remilia.json | Universe: D8-5 | Name: Remilia | Rebirth: 0
+D8sc9_Yuyuko.json | Universe: D8;9 | Name: Yuyuko | Rebirth: 0
+F1.min5_Reimu.json | Universe: F1-5 | Name: Reimu | Rebirth: 0
+F1.min5_Sanae.json | Universe: F1-5 | Name: Sanae | Rebirth: 0
+R2.min5_Yuyuko.json | Universe: R2-5 | Name: Yuyuko | Rebirth: 0
+R8.min5_Youmu.json | Universe: R8-5 | Name: Youmu | Rebirth: 0
+S2.min5_Satori.json | Universe: S2-5 | Name: Satori | Rebirth: 0
+W2.min5_Suwako.json | Universe: W2-5 | Name: Suwako | Rebirth: 0
+C3_Youmu_rebirth.json | Universe: C3 | Name: Youmu | Rebirth: 1
+C3_Yuyuko_rebirth.json | Universe: C3 | Name: Yuyuko | Rebirth: 1
+L1_Ibaraki's_Arm_rebirth.json | Universe: L1 | Name: Ibaraki's Arm | Rebirth: 1
+L80_Reimu_rebirth.json | Universe: L80 | Name: Reimu | Rebirth: 1
+L80_Sanae_rebirth.json | Universe: L80 | Name: Sanae | Rebirth: 1

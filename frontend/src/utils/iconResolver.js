@@ -11,6 +11,38 @@ export const ensureWebp = (rawPath) => {
   return toCloudImageUrl(withExt);
 };
 
+// Danh sách các nhóm Status / chỉ số cho phép có Permanent (INF)
+const PERMANENT_ALLOWED_STAT_REGEX =
+  /^(YANG_ATK|YIN_ATK|YANG_DEF|YIN_DEF|AGI|AGILITY|ACC|ACCURACY|EVA|EVASION|CRIT_ATK|CRIT_DEF|CRIT_ACC|CRIT_EVA)(_II|_UP|_DOWN)?$/;
+
+export const canEffectBePermanent = (effectCode = '', group = '') => {
+  const code = String(effectCode || '').toUpperCase().trim();
+  if (!code) return false;
+
+  const g = String(group || '').toLowerCase();
+  // Loại trừ rõ ràng các nhóm không có permanent
+  if (
+    g.includes('bullet') ||
+    g.includes('element') ||
+    g.includes('field') ||
+    g.includes('seal') ||
+    g.includes('sync') ||
+    g.includes('scaling')
+  ) {
+    return false;
+  }
+
+  // Cho phép theo mã stat chuẩn (áp dụng cho cả đồng đội và kẻ thù)
+  if (PERMANENT_ALLOWED_STAT_REGEX.test(code)) return true;
+
+  // Dự phòng theo tên nhóm hoặc từ khóa stat trong effect_code
+  if (g.includes('status') || g.includes('stat')) {
+    return /(YANG|YIN|AGI|ACC|EVA|CRIT|DEF|ATK)/.test(code);
+  }
+
+  return false;
+};
+
 const toPascalStat = (statStr = '', shortAgi = false) => {
   const map = {
     agility: shortAgi ? 'Agi' : 'Agility',
@@ -31,6 +63,7 @@ const toPascalStat = (statStr = '', shortAgi = false) => {
   const key = String(statStr).trim().toLowerCase().replace(/_/g, ' ');
   return map[key] || String(statStr).replace(/[\s_]+/g, '');
 };
+
 const toPascalWord = (code = '') =>
   String(code)
     .toLowerCase()
@@ -47,17 +80,6 @@ const RECURRING_ICON_MAP = {
   SPIRIT_POWER_UP: '/image/effect/RecurringSpiritPower.webp',
 };
 
-// Các hiệu ứng tức thời không dùng biến thể Inf khi duration = 0
-const INSTANT_EFFECT_CODES = new Set([
-  'SPIRIT_POWER_UP',
-  'BARRIER_ADD',
-  'UNBIND',
-  'HP_RECOVERY',
-  'SWITCH_COOLDOWN',
-  'CHARGE',
-  'STUN',
-]);
-
 const SYSTEM_STAT_ICON_MAP = {
   MAX_BARRIERS: '/image/effect/BarrierAdd.webp',
   BARRIER: '/image/effect/BarrierAdd.webp',
@@ -67,7 +89,7 @@ const SYSTEM_STAT_ICON_MAP = {
   HP: '/image/effect/HpRecovery.webp',
 };
 
-// Tự động chuyển /image/effect/YangDefDown.webp -> /image/effect/YangDefDownInf.webp khi is_infinite = true
+// Chỉ tự động chuyển sang hậu tố Inf khi effect thuộc nhóm Status được phép Permanent
 const applyInfiniteVariant = (iconObj, isInfinite) => {
   if (!isInfinite || !iconObj?.src) return iconObj;
   if (/Inf\.(webp|png)$/i.test(iconObj.src)) return iconObj;
@@ -109,17 +131,17 @@ export const resolveEffectIcon = ({
   eff = {},
   dictMatch = null,
   dictList = [],
-  context = 'SKILL', // 'SKILL' | 'STORYCARD' | 'SPELLCARD'
+  context = 'SKILL',
 }) => {
   const code = String(eff.effect_code || '').toUpperCase().trim();
   const group = String(eff.ui_group || eff.effect_group || dictMatch?.effect_group || '').trim();
   const dir = String(eff.direction || 'UP').toUpperCase();
-  const isInstant = INSTANT_EFFECT_CODES.has(code);
-  const isInfinite = !isInstant && Boolean(eff.is_infinite || Number(eff.duration) === 0);
+  const allowPerm = canEffectBePermanent(code, group);
+  const isInfinite = allowPerm && Boolean(eff.is_infinite || Number(eff.duration) === 0);
 
   if (!code) return { src: '', fallback: '' };
 
-  // 1. STAT_SYNC (Accumulate...) & ANTIPHASE (Reverse...)
+  // 1. STAT_SYNC & ANTIPHASE (không có permanent)
   if (code === 'ANTIPHASE') {
     const debuffPart = toPascalStat(eff.field_stat, true);
     const fromPart = toPascalStat(eff.sync_from_stat, true);
@@ -129,9 +151,7 @@ export const resolveEffectIcon = ({
     if (debuffPart && toPart && debuffPart !== fromPart) {
       return {
         src: `/image/effect/Reverse${debuffPart}To${toPart}.webp`,
-        fallback: fromPart
-          ? `/image/effect/Reverse${fromPart}To${toPart}.webp`
-          : defaultReverse,
+        fallback: fromPart ? `/image/effect/Reverse${fromPart}To${toPart}.webp` : defaultReverse,
       };
     }
 
@@ -158,7 +178,6 @@ export const resolveEffectIcon = ({
     let fromRaw = eff.sync_from_stat || eff.from_stat || '';
     let toRaw = eff.sync_to_stat || eff.to_stat || '';
 
-    // Dự phòng bóc từ text "Syncs Agility to Yin ATK" nếu DB không trả field riêng
     if ((!fromRaw || !toRaw) && rawText) {
       const m = rawText.match(/syncs?\s+([a-z\s_]+?)\s+to\s+([a-z\s_]+)/i);
       if (m) {
@@ -179,7 +198,8 @@ export const resolveEffectIcon = ({
     }
     return { src: defaultSync, fallback: defaultSync };
   }
-  // 2. FIELD_EFFECT & SECRET_SEAL
+
+  // 2. FIELD_EFFECT & SECRET_SEAL (không có permanent)
   if (code === 'FIELD_EFFECT' || code === 'SECRET_SEAL') {
     const prefix = code === 'SECRET_SEAL' ? 'Membrane' : 'Field';
     const statCode = String(
@@ -187,20 +207,14 @@ export const resolveEffectIcon = ({
     ).toUpperCase();
 
     if (code === 'FIELD_EFFECT' && (!statCode || statCode === 'DMG_DEALT' || statCode === 'DMG_TAKEN')) {
-      return applyInfiniteVariant(
-        { src: '/image/effect/FieldUp.webp', fallback: '/image/effect/FieldUp.webp' },
-        isInfinite
-      );
+      return { src: '/image/effect/FieldUp.webp', fallback: '/image/effect/FieldUp.webp' };
     }
 
     const statPascal = toPascalWord(statCode);
-    return applyInfiniteVariant(
-      {
-        src: `/image/effect/${prefix}${statPascal}Up.webp`,
-        fallback: code === 'FIELD_EFFECT' ? '/image/effect/FieldUp.webp' : '',
-      },
-      isInfinite
-    );
+    return {
+      src: `/image/effect/${prefix}${statPascal}Up.webp`,
+      fallback: code === 'FIELD_EFFECT' ? '/image/effect/FieldUp.webp' : '',
+    };
   }
 
   // 3. SYSTEM_MODIFIER
@@ -222,17 +236,17 @@ export const resolveEffectIcon = ({
     if (group === 'Bullet Modifier') {
       const name = toPascalWord(code);
       const file = dir === 'DOWN' ? `${name}BulletDown.webp` : `${name}BulletUp.webp`;
-      return applyInfiniteVariant({ src: `/image/effect/${file}`, fallback: '' }, isInfinite);
+      return { src: `/image/effect/${file}`, fallback: '' };
     }
 
     if (group === 'Elemental DMG Modifier' || group === 'Element Modifier') {
       const name = toPascalWord(code);
       const file = dir === 'DOWN' ? `${name}Weakness.webp` : `${name}Up.webp`;
-      return applyInfiniteVariant({ src: `/image/effect/${file}`, fallback: '' }, isInfinite);
+      return { src: `/image/effect/${file}`, fallback: '' };
     }
   }
 
-  // 5. Lấy từ DB và tự động áp dụng hậu tố Inf nếu is_infinite = true
+  // 5. Lấy từ DB và chỉ áp dụng hậu tố Inf nếu thuộc nhóm Status được phép Permanent
   const rawDbIcon = dir === 'DOWN' ? dictMatch?.icon_down_url : dictMatch?.icon_up_url;
   const resolved = ensureWebp(rawDbIcon);
 

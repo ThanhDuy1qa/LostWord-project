@@ -1,15 +1,24 @@
 import { memo } from 'react';
 import { Link } from 'react-router-dom';
-import { getCharacterImageUrl, getRoleIconUrl, getRebirthIconUrl } from '../utils/imageUtils';
+import {
+  getCharacterImageUrl,
+  getRoleIconUrl,
+  getRebirthIconUrl,
+  applyCloudinaryTransform,
+} from '../utils/imageUtils';
 import { buildFriendDetailPath } from '../utils/friendSlug';
 
+
 const REBIRTH_ICON_URL = getRebirthIconUrl();
+// c_limit giữ nguyên tỷ lệ gốc (không cắt nhầm đầu nhân vật), w_480 đủ nét trên màn hình Retina
+const CARD_IMG_TRANSFORM = 'c_limit,w_480,q_auto:good,f_auto';
 
 const FriendCard = ({ friend, eager = false }) => {
   if (!friend) return null;
 
-  const finalImageUrl =
+  const baseImageUrl =
     friend.display_image_url || getCharacterImageUrl(friend.universe, friend.image_url);
+  const finalImageUrl = applyCloudinaryTransform(baseImageUrl, CARD_IMG_TRANSFORM);
 
   const roleIconUrl = getRoleIconUrl(friend.role);
   const universeText = friend.universe ? String(friend.universe).replace(/\s+/g, '') : 'B3';
@@ -32,7 +41,7 @@ const FriendCard = ({ friend, eager = false }) => {
           alt={friend.name || 'Character'}
           loading={eager ? 'eager' : 'lazy'}
           decoding="async"
-          className="w-full h-full object-cover block transform-gpu group-hover:scale-105 transition-transform duration-200 ease-out"
+          className="w-full h-full object-cover object-top block group-hover:scale-105 transition-transform duration-200 ease-out [backface-visibility:hidden]"
           onError={(e) => {
             e.target.onerror = null;
             e.target.src = 'https://via.placeholder.com/300x400?text=Error';

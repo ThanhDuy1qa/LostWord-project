@@ -6,6 +6,9 @@ export const friendService = {
   getAll: (signal) => 
     axios.get(`${API_BASE_URL}/friends`, { signal }).then(res => res.data),
 
+  getSearchIndex: (signal) =>
+    axios.get(`${API_BASE_URL}/friends/search-index`, { signal }).then((res) => res.data),
+
   // Lấy danh sách độ hiếm (Rarities)
   getRarities: (signal) => 
     axios.get(`${API_BASE_URL}/friends/rarities`, { signal }).then(res => res.data),

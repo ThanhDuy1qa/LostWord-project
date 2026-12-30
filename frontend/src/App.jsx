@@ -19,6 +19,8 @@ import EditCharacter from './pages/EditCharacter';
 import EditFriendDetail from './pages/EditFriendDetail'; 
 import FriendDetail from './pages/FriendDetail';
 import DamageCalculatorPage from './pages/DamageCalculatorPage';
+import SpeedCalculatorPage from './pages/SpeedCalculator';
+import FriendSearch from './pages/FriendSearch';
 
 function App() {
   return (
@@ -37,6 +39,8 @@ function App() {
             <Route path="/friend/:id" element={<FriendDetail />} />
             <Route path="/storycard/:id" element={<StoryCardDetail />} />
             <Route path="/damage-calculator" element={<DamageCalculatorPage friendList="{friends}" />} />
+            <Route path="/speed-calculator" element={<SpeedCalculatorPage/>} />
+            <Route path="/friend-search" element={<FriendSearch />} />
 
             {/* Các trang quản trị: Chỉ đăng ký khi IS_ADMIN_ENABLED = true */}
             {IS_ADMIN_ENABLED && (

@@ -180,8 +180,7 @@ export const EFFECT_TARGETS = ['SELF', 'TARGET', 'ALLIES', 'ENEMIES'];
 
 export const SYNC_STAT_OPTIONS = ['Agility', 'Yin ATK', 'Yang ATK', 'Yin DEF', 'Yang DEF'];
 
-export const SCALING_CODES = new Set(['RESONANCE', 'TEAMWORK', 'SHOWTIME', 'BUDDIES']);
-
+export const SCALING_CODES = new Set(['RESONANCE', 'TEAMWORK', 'SHOWTIME', 'BUDDIES', 'CONCERT']);
 export const SCALING_STAT_OPTIONS = [
   'DMG (%)',
   'Crit DMG (%)',

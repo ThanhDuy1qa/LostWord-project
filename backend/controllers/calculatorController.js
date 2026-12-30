@@ -16,6 +16,32 @@ function clearOptimizerCache() {
 }
 
 /**
+ * Tách % DMG_TO_EFFECTIVE và DMG_TO_RESISTED từ bảng friendability
+ */
+function parseAbilityDamageModifiers(abilities = []) {
+  let effDmg = 0;
+  let resDmg = 0;
+
+  for (const ab of abilities) {
+    const trigger = String(ab.trigger_type || 'PASSIVE').toUpperCase();
+    if (trigger !== 'PASSIVE') continue;
+
+    const code = String(ab.effect_code || '').toUpperCase();
+    const dir = String(ab.direction || 'UP').toUpperCase();
+    const val = Number(ab.value || 0);
+    const signedVal = dir === 'DOWN' ? -val : val;
+
+    if (code === 'DMG_TO_EFFECTIVE') {
+      effDmg += signedVal;
+    } else if (code === 'DMG_TO_RESISTED') {
+      resDmg += signedVal;
+    }
+  }
+
+  return { effDmg, resDmg };
+}
+
+/**
  * Tải dữ liệu Luck Effect Options theo luck_group / option_index
  * Hỗ trợ đầy đủ các cột: luck_effect_id, storycard_id, luck_group, effect_code,
  * direction, value, target, duration, role_lock, tag, character_lock
@@ -177,6 +203,22 @@ async function getDataset() {
     // Bỏ qua nếu không có bảng friendtag
   }
 
+  // Tải Ability của nhân vật (DMG_TO_EFFECTIVE, DMG_TO_RESISTED)
+  const abilityByFriend = new Map();
+  try {
+    const [abRows] = await pool.query(
+      'SELECT friend_id, trigger_type, target, effect_code, direction, value FROM friendability'
+    );
+    for (const ab of abRows) {
+      const fid = Number(ab.friend_id);
+      if (!fid) continue;
+      if (!abilityByFriend.has(fid)) abilityByFriend.set(fid, []);
+      abilityByFriend.get(fid).push(ab);
+    }
+  } catch (err) {
+    console.warn('Không thể đọc bảng friendability:', err.message);
+  }
+
   const statByFriend = new Map(stats.map((s) => [s.friend_id, s]));
 
   const preEffectsBySpellcard = new Map();
@@ -226,9 +268,12 @@ async function getDataset() {
 
   const friendLookup = new Map();
   const allFriendsWithSpellCards = friends.map((f) => {
+    const abilities = abilityByFriend.get(Number(f.friend_id)) || [];
     const fullFriend = {
       ...f,
       unit_tags: tagsByFriend.get(Number(f.friend_id)) || [],
+      ability: abilities,
+      ability_mods: parseAbilityDamageModifiers(abilities),
       stats: statByFriend.get(f.friend_id) || {
         yin_atk: 1000,
         yang_atk: 1000,
@@ -328,7 +373,7 @@ exports.getStoryCardBestUsers = async (req, res) => {
 };
 
 /**
- * 1. Lấy thông tin nhân vật + chỉ số gốc + toàn bộ Spell Card để điền sẵn vào Damage Calculator
+ * 1. Lấy thông tin nhân vật + chỉ số gốc + ability_mods + toàn bộ Spell Card
  * GET /damage/friend/:friendId
  */
 exports.getFriendForDamageCalc = async (req, res) => {
@@ -350,6 +395,7 @@ exports.getFriendForDamageCalc = async (req, res) => {
       is_rebirth: friend.is_rebirth,
       image_url: friend.image_url,
       unit_tags: friend.unit_tags,
+      ability_mods: friend.ability_mods || { effDmg: 0, resDmg: 0 },
       stats: friend.stats,
       spellcards: friend.spellcards,
     });
@@ -378,7 +424,6 @@ exports.getDefaultStoryCardForSpell = async (req, res) => {
       return res.status(404).json({ message: 'Không tìm thấy nhân vật sở hữu Spell Card' });
     }
 
-    // Tăng limit từ 5 lên 30 để người dùng có danh sách chọn phong phú theo Raw Damage
     const result = rankStoryCardsForSpellCard(
       friend,
       sc.bullet_lines,
@@ -395,29 +440,17 @@ exports.getDefaultStoryCardForSpell = async (req, res) => {
     return res.json({
       spellcard_id: sc.spellcard_id,
       default_storycard: topRawCards[0] || null,
-      storycard_options: topRawCards, // Danh sách toàn bộ thẻ gợi ý theo Raw DMG
+      storycard_options: topRawCards,
     });
   } catch (err) {
     console.error('Lỗi getDefaultStoryCardForSpell:', err);
     return res.status(500).json({ message: 'Lỗi tìm Story Card Raw Damage cao nhất' });
   }
 };
+
 /**
- * 3. Tính toán sát thương ở Backend với buff/debuff (-10..10), custom stats, enemy stats
+ * 3. Tính toán sát thương ở Backend với buff/debuff (-10..10), custom stats, enemy stats, ability_mods
  * POST /damage/evaluate
- * Body:
- * {
- *   friend_id,
- *   spellcard_id,
- *   storycard_id,        // optional (null nếu bỏ trống)
- *   luck_option_index,   // optional (nếu là Luck Card)
- *   custom_stats,        // optional: { yin_atk, yang_atk, yin_def, yang_def, agility }
- *   custom_lines,        // optional: mảng bullet_lines nếu người dùng chỉnh tay
- *   external_buffs,      // optional: { yangAtk, yangAtkII, yinAtk, ... } từ -10 đến 10
- *   enemy_stats,         // optional: { yang_def, yin_def, ele_mult_override }
- *   mode,                // 'ZERO_BUFF' | 'FULL_BREAK' | 'RAW_DAMAGE'
- *   max_boost            // mặc định 3
- * }
  */
 exports.evaluateDamage = async (req, res) => {
   try {
@@ -445,23 +478,26 @@ exports.evaluateDamage = async (req, res) => {
       return res.status(404).json({ message: 'Không tìm thấy nhân vật' });
     }
 
-    // Gộp stat gốc với stat người dùng sửa tay trên form
     const effectiveStats = {
       ...friend.stats,
       ...(custom_stats || {}),
     };
 
-    const linesToEval = Array.isArray(custom_lines) && custom_lines.length > 0
-      ? custom_lines
-      : sc.bullet_lines;
+    const linesToEval =
+      Array.isArray(custom_lines) && custom_lines.length > 0
+        ? custom_lines
+        : sc.bullet_lines;
 
-    // Dựng cardProfile nếu có chọn Story Card
     let cardProfile = null;
     if (storycard_id) {
       const card = dataset.storyCardLookup.get(Number(storycard_id));
       if (card) {
         let chosenLuckOption = null;
-        if (luck_option_index !== undefined && luck_option_index !== null && Array.isArray(card.luck_effect_options)) {
+        if (
+          luck_option_index !== undefined &&
+          luck_option_index !== null &&
+          Array.isArray(card.luck_effect_options)
+        ) {
           chosenLuckOption =
             card.luck_effect_options.find(
               (opt) => Number(opt.option_index) === Number(luck_option_index)
@@ -484,15 +520,17 @@ exports.evaluateDamage = async (req, res) => {
       mode: String(mode).toUpperCase(),
       maxBoost: Number(max_boost),
       preEffects: sc.pre_effects || [],
-      allowNegativeBuffs: true, // Cho phép debuff từ -10 đến 10
+      allowNegativeBuffs: true,
       externalBuffs: external_buffs,
       enemyStats: enemy_stats,
+      ability: friend.ability_mods || { effDmg: 0, resDmg: 0 },
     });
 
     return res.json({
       friend_id: friend.friend_id,
       spellcard_id: sc.spellcard_id,
       storycard_id: cardProfile ? cardProfile.storycard_id : null,
+      ability_mods: friend.ability_mods || { effDmg: 0, resDmg: 0 },
       mode: String(mode).toUpperCase(),
       max_boost: Number(max_boost),
       total_damage: Number(evaluation.totalScore.toFixed(2)),
@@ -503,6 +541,7 @@ exports.evaluateDamage = async (req, res) => {
     return res.status(500).json({ message: 'Lỗi tính toán sát thương' });
   }
 };
+
 /**
  * 0. Lấy danh sách nhân vật (tự dùng trong Damage Calculator)
  * GET /damage/friends
@@ -552,4 +591,5 @@ exports.getAllStoryCardsForCalc = async (req, res) => {
     return res.status(500).json({ message: 'Lỗi tải danh sách Story Card' });
   }
 };
+
 exports.clearOptimizerCache = clearOptimizerCache;
