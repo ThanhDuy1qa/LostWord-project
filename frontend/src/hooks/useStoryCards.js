@@ -196,11 +196,19 @@ const splitCardEffectPools = (card) => {
   return { baseEffects, luckOptionEntries };
 };
 
+let cachedCards = null;
+let cachedFriends = null;
+
+// Gọi hàm này ở trang Admin sau khi thêm/sửa/xóa Story Card để làm mới cache
+export const clearStoryCardsCache = () => {
+  cachedCards = null;
+};
+
 export const useStoryCards = () => {
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const [cards, setCards] = useState([]);
-  const [friends, setFriends] = useState([]);
+  const [cards, setCards] = useState(() => cachedCards || []);
+  const [friends, setFriends] = useState(() => cachedFriends || []);
   const [searchTerm, setSearchTerm] = useState(() => searchParams.get('q') || '');
 
   const [effectSlots, setEffectSlots] = useState(() => {
@@ -236,7 +244,7 @@ export const useStoryCards = () => {
   const [sortStat, setSortStat] = useState(() => searchParams.get('sStat') || 'NONE');
   const [baseSort, setBaseSort] = useState(() => searchParams.get('sort') || 'ID_DESC');
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !cachedCards);
   const [error, setError] = useState(null);
 
   const deferredSearchTerm = useDeferredValue(searchTerm);
@@ -270,13 +278,18 @@ export const useStoryCards = () => {
   }, [friends]);
 
   useEffect(() => {
-    if (!includeCharLock) {
-      setEffectSlots((prev) =>
-        prev.map((slotItems) =>
-          slotItems.filter((key) => !parseEffectFilterKey(key).code.toUpperCase().endsWith('_II'))
-        )
-      );
-    }
+    if (includeCharLock) return;
+    setEffectSlots((prev) => {
+      let changed = false;
+      const next = prev.map((slotItems) => {
+        const filtered = slotItems.filter(
+          (key) => !parseEffectFilterKey(key).code.toUpperCase().endsWith('_II')
+        );
+        if (filtered.length !== slotItems.length) changed = true;
+        return filtered;
+      });
+      return changed ? next : prev;
+    });
   }, [includeCharLock]);
 
   useEffect(() => {
@@ -295,7 +308,10 @@ export const useStoryCards = () => {
     if (sortStat !== 'NONE') next.set('sStat', sortStat);
     if (baseSort !== 'ID_DESC') next.set('sort', baseSort);
 
-    setSearchParams(next, { replace: true });
+    if (next.toString() !== searchParams.toString()) {
+      setSearchParams(next, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     searchTerm,
     effectSlots,
@@ -313,83 +329,55 @@ export const useStoryCards = () => {
   useEffect(() => {
     const controller = new AbortController();
 
-    const fetchCardsAndFriends = async () => {
+    const fetchCards = async () => {
       try {
-        setLoading(true);
+        if (!cachedCards) setLoading(true);
         setError(null);
-        const [cardsRes, friendsRes] = await Promise.allSettled([
-          storyCardService.getAll(controller.signal),
-          friendService.getAll(controller.signal),
-        ]);
 
-        if (friendsRes.status === 'fulfilled' && Array.isArray(friendsRes.value)) {
-          setFriends(friendsRes.value);
-        }
+        const resData = await storyCardService.getAll(controller.signal);
+        const rawList = Array.isArray(resData)
+          ? resData
+          : Array.isArray(resData?.data)
+          ? resData.data
+          : [];
 
-        if (cardsRes.status === 'fulfilled') {
-          const resData = cardsRes.value;
-          const rawList = Array.isArray(resData)
-            ? resData
-            : (Array.isArray(resData?.data) ? resData.data : []);
+        const initialCards = rawList.map((card) => ({
+          ...card,
+          display_image_url: getStoryCardImageUrl(card.image_url),
+        }));
 
-          const initialCards = rawList.map((card) => ({
-            ...card,
-            display_image_url: getStoryCardImageUrl(card.image_url)
-          }));
-
-          setCards(initialCards);
-          setLoading(false);
-
-          const cardsMissingStats = initialCards.filter(
-            (c) =>
-              !c.stats &&
-              c.hp === undefined &&
-              c.yang_atk === undefined &&
-              c.yin_atk === undefined
-          );
-
-          if (cardsMissingStats.length > 0 && typeof storyCardService.getStats === 'function') {
-            const BATCH_SIZE = 25;
-            const statsById = new Map();
-
-            for (let i = 0; i < cardsMissingStats.length; i += BATCH_SIZE) {
-              if (controller.signal.aborted) break;
-              const batch = cardsMissingStats.slice(i, i + BATCH_SIZE);
-              const batchResults = await Promise.allSettled(
-                batch.map((c) => storyCardService.getStats(c.storycard_id, controller.signal))
-              );
-
-              batchResults.forEach((res, idx) => {
-                if (res.status === 'fulfilled' && res.value) {
-                  statsById.set(batch[idx].storycard_id, res.value);
-                }
-              });
-
-              if (!controller.signal.aborted && statsById.size > 0) {
-                setCards((prev) =>
-                  prev.map((item) =>
-                    statsById.has(item.storycard_id)
-                      ? { ...item, stats: statsById.get(item.storycard_id) }
-                      : item
-                  )
-                );
-              }
-            }
-          }
-        } else if (!axios.isCancel(cardsRes.reason)) {
-          console.error('Lỗi lấy dữ liệu Story Card:', cardsRes.reason);
-          setError('Không thể tải danh sách Story Card.');
-          setCards([]);
-          setLoading(false);
-        }
+        cachedCards = initialCards;
+        setCards(initialCards);
+        setLoading(false);
       } catch (err) {
         if (!axios.isCancel(err)) {
+          console.error('Lỗi lấy dữ liệu Story Card:', err);
+          if (!cachedCards) {
+            setError('Không thể tải danh sách Story Card.');
+            setCards([]);
+          }
           setLoading(false);
         }
       }
     };
 
-    fetchCardsAndFriends();
+    const fetchFriends = async () => {
+      try {
+        const res = await friendService.getAll(controller.signal);
+        if (Array.isArray(res)) {
+          cachedFriends = res;
+          setFriends(res);
+        }
+      } catch (err) {
+        if (!axios.isCancel(err)) {
+          console.warn('Không thể tải danh sách nhân vật phụ trợ:', err);
+        }
+      }
+    };
+
+    fetchCards();
+    fetchFriends();
+
     return () => controller.abort();
   }, []);
 

@@ -5,6 +5,7 @@ import {
   getRoleIconUrl,
   getStoryCardTypeIconUrl,
   toCloudImageUrl,
+  applyCloudinaryTransform,
 } from '../utils/imageUtils';
 import { isEffectCharLocked } from '../hooks/useStoryCards';
 import RarityStars from './RarityStars';
@@ -141,21 +142,28 @@ const StoryCardItem = ({
   friendLookupMap,
   eager = false
 }) => {
-  const cardStats = useMemo(() => getCardStats(card), [card]);
+  const isDetailed = viewMode === 'detailed';
+
+  const cardStats = useMemo(
+    () => (isDetailed ? getCardStats(card) : []),
+    [isDetailed, card]
+  );
 
   const allEffects = Array.isArray(card?.effects) ? card.effects : [];
 
   const lockedCharMeta = useMemo(() => {
+    if (!isDetailed) return null;
     for (const eff of allEffects) {
       const meta = resolveLockedFriendFromEffect(eff, friendLookupMap);
       if (meta) return meta;
     }
     return null;
-  }, [allEffects, friendLookupMap]);
+  }, [isDetailed, allEffects, friendLookupMap]);
 
   if (!card) return null;
 
-  const finalImageUrl = card.display_image_url || getStoryCardImageUrl(card.image_url);
+  const baseImageUrl = card.display_image_url || getStoryCardImageUrl(card.image_url);
+  const finalImageUrl = applyCloudinaryTransform(baseImageUrl, 'c_limit,w_480,q_auto:good,f_auto');
   const typeImagePath = getStoryCardTypeIconUrl(card.type);
 
   const baseEffects = allEffects.filter((e) => !e.is_luck);

@@ -14,8 +14,17 @@ const getWebpPath = (imageUrl) => {
   return path.join(STORYCARD_DIR, finalFileName);
 };
 
-// 1. Lấy toàn bộ danh sách Story Card (Dùng SELECT * để tránh lỗi lệch tên cột SQL)
+let storyCardsCache = null;
+const invalidateStoryCardsCache = () => {
+  storyCardsCache = null;
+};
+
+// 1. Lấy toàn bộ danh sách Story Card (có cache RAM + thu gọn cột bảng effect)
 const getAllStoryCards = async (req, res) => {
+  if (storyCardsCache) {
+    return res.status(200).json(storyCardsCache);
+  }
+
   try {
     const [[cards], [baseEffects], [luckEffects], [normalStats], [exStats]] = await Promise.all([
       pool.query('SELECT * FROM storycard ORDER BY sort_order ASC, storycard_id ASC'),
@@ -33,7 +42,6 @@ const getAllStoryCards = async (req, res) => {
       pool.query('SELECT * FROM storycardstat'),
       pool.query('SELECT * FROM storycardexstat')
     ]);
-
     const effectsMap = {};
     for (const eff of baseEffects) {
       if (!effectsMap[eff.storycard_id]) effectsMap[eff.storycard_id] = [];
@@ -62,6 +70,7 @@ const getAllStoryCards = async (req, res) => {
       };
     });
 
+    storyCardsCache = enrichedCards;
     res.status(200).json(enrichedCards);
   } catch (error) {
     console.error("Lỗi Database StoryCard:", error.sqlMessage || error);
@@ -160,6 +169,7 @@ const addStoryCard = async (req, res) => {
     await saveStoryCardRelations(connection, newStorycardId, effects, stats);
 
     await connection.commit();
+    invalidateStoryCardsCache();
     res.status(201).json({ message: "Thêm thẻ thành công!", storycard_id: newStorycardId });
   } catch (error) {
     await connection.rollback();
@@ -217,6 +227,7 @@ const updateStoryCard = async (req, res) => {
     await saveStoryCardRelations(connection, id, effects, stats);
 
     await connection.commit();
+    invalidateStoryCardsCache();
 
     const oldImageUrl = oldRecords[0].image_url;
     if (oldImageUrl && image_url && oldImageUrl !== image_url) {
@@ -245,6 +256,7 @@ const updateStoryCard = async (req, res) => {
 const updateSortOrder = async (req, res) => {
   try {
     await pool.query('UPDATE storycard SET sort_order = ? WHERE storycard_id = ?', [req.body.sort_order, req.params.id]);
+    invalidateStoryCardsCache();
     res.status(200).json({ message: "Đã cập nhật" });
   } catch (error) { 
     console.error("Lỗi cập nhật sort_order:", error);
@@ -280,6 +292,7 @@ const deleteStoryCard = async (req, res) => {
     await connection.query('DELETE FROM storycard WHERE storycard_id = ?', [id]);
 
     await connection.commit();
+    invalidateStoryCardsCache();
 
     if (oldRecords[0].image_url) {
       const filePath = getWebpPath(oldRecords[0].image_url);

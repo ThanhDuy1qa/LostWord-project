@@ -1,11 +1,11 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, startTransition } from 'react';
 import StoryCardItem from '../components/StoryCardItem';
 import {
   useStoryCards,
   parseEffectFilterKey
 } from '../hooks/useStoryCards';
 
-const ITEMS_PER_BATCH = 60;
+const ITEMS_PER_BATCH = 36;
 
 const SORT_STAT_OPTIONS = [
   { value: 'NONE', label: 'Stat: None' },
@@ -102,9 +102,11 @@ const StoryCardList = () => {
 
   useEffect(() => {
     const loadMore = () => {
-      setVisibleCount((prev) =>
-        prev < filteredCards.length ? prev + ITEMS_PER_BATCH : prev
-      );
+      startTransition(() => {
+        setVisibleCount((prev) =>
+          prev < filteredCards.length ? prev + ITEMS_PER_BATCH : prev
+        );
+      });
     };
 
     const observer = new IntersectionObserver(
@@ -136,22 +138,6 @@ const StoryCardList = () => {
     };
   }, [filteredCards.length]);
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-[#0D0C0B] text-[#E6DEC8] flex justify-center items-center font-serif font-semibold">
-        Loading Story Cards...
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="min-h-screen bg-[#0D0C0B] text-[#D49A6A] flex justify-center items-center font-serif">
-        {error}
-      </div>
-    );
-  }
-
   const displayedCards = filteredCards.slice(0, visibleCount);
   const hasMore = visibleCount < filteredCards.length;
 
@@ -165,7 +151,9 @@ const StoryCardList = () => {
             Story Cards
           </h1>
           <p className="text-xs text-[#9E917A] font-sans tabular-nums">
-            Showing {displayedCards.length} / {filteredCards.length} entries
+            {loading
+              ? 'Loading...'
+              : `Showing ${displayedCards.length} / ${filteredCards.length} entries`}
           </p>
         </div>
 
@@ -672,51 +660,71 @@ const StoryCardList = () => {
         </div>
 
         {/* STORY CARD LIST */}
-        {viewMode === 'detailed' ? (
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-            {displayedCards.map((card, index) => (
-              <StoryCardItem
-                key={card.displayKey || card.storycard_id}
-                card={card}
-                viewMode="detailed"
-                selectedEffects={selectedEffectCodes}
-                sortStat={sortStat}
-                friendLookupMap={friendLookupMap}
-                eager={index < 20}
-              />
+        {/* STORY CARD LIST */}
+        {error ? (
+          <div className="text-center text-[#D49A6A] py-16 font-serif">{error}</div>
+        ) : loading ? (
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
+            {Array.from({ length: 18 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="rounded-xl overflow-hidden border border-[#3B332A]/70 bg-[#141210] animate-pulse"
+              >
+                <div className="aspect-[3/2] bg-[#1C1A17]" />
+                <div className="h-4 mx-10 my-2.5 rounded bg-[#262018]" />
+                <div className="h-7 mx-3 mb-2.5 rounded bg-[#201B15]" />
+              </div>
             ))}
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-            {displayedCards.map((card, index) => (
-              <StoryCardItem
-                key={card.displayKey || card.storycard_id}
-                card={card}
-                viewMode="grid"
-                selectedEffects={selectedEffectCodes}
-                sortStat={sortStat}
-                friendLookupMap={friendLookupMap}
-                eager={index < 30}
-              />
-            ))}
-          </div>
-        )}
+          <>
+            {viewMode === 'detailed' ? (
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                {displayedCards.map((card, index) => (
+                  <StoryCardItem
+                    key={card.displayKey || card.storycard_id}
+                    card={card}
+                    viewMode="detailed"
+                    selectedEffects={selectedEffectCodes}
+                    sortStat={sortStat}
+                    friendLookupMap={friendLookupMap}
+                    eager={index < 8}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
+                {displayedCards.map((card, index) => (
+                  <StoryCardItem
+                    key={card.displayKey || card.storycard_id}
+                    card={card}
+                    viewMode="grid"
+                    selectedEffects={selectedEffectCodes}
+                    sortStat={sortStat}
+                    friendLookupMap={friendLookupMap}
+                    eager={index < 12}
+                  />
+                ))}
+              </div>
+            )}
 
-        {/* Infinite Scroll Trigger */}
-        {hasMore && (
-          <div
-            ref={loadMoreRef}
-            className="h-16 flex justify-center items-center text-xs text-[#9E917A] font-sans tabular-nums"
-          >
-            Loading more ({displayedCards.length}/{filteredCards.length})...
-          </div>
-        )}
+            {/* Infinite Scroll Trigger */}
+            {hasMore && (
+              <div
+                ref={loadMoreRef}
+                className="h-16 flex justify-center items-center text-xs text-[#9E917A] font-sans tabular-nums"
+              >
+                Loading more ({displayedCards.length}/{filteredCards.length})...
+              </div>
+            )}
 
-        {/* Empty State */}
-        {filteredCards.length === 0 && (
-          <div className="text-center text-[#9E917A] py-12 font-serif text-base">
-            No Story Cards found matching your current filters.
-          </div>
+            {/* Empty State */}
+            {filteredCards.length === 0 && (
+              <div className="text-center text-[#9E917A] py-12 font-serif text-base">
+                No Story Cards found matching your current filters.
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>
