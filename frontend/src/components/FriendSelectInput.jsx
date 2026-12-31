@@ -3,7 +3,6 @@ import React, { useState, useEffect, useRef, useMemo, memo } from 'react';
 import {
   resolveFriendMeta,
   findFriendByKey,
-  filterFriendsByQuery,
 } from '../utils/friendParsers';
 
 const ACCENT_THEMES = {
@@ -27,7 +26,7 @@ const FriendSelectInput = ({
   friendList = [],
   placeholder = 'Search character (e.g. Reimu L1)...',
   accentColor = 'gold',
-  size = 'md', // 'sm' | 'md'
+  size = 'md', // 'md' | 'lg'
   onSelect,
   onClear,
   onSearchChange,
@@ -36,46 +35,72 @@ const FriendSelectInput = ({
   const [isOpen, setIsOpen] = useState(false);
   const [highlightIdx, setHighlightIdx] = useState(0);
   const wrapperRef = useRef(null);
+  const optionRefs = useRef([]);
 
   const theme = ACCENT_THEMES[accentColor] || ACCENT_THEMES.gold;
+  const trimmedQuery = query.trim();
+  const hasQuery = trimmedQuery.length > 0;
+  const showDropdown = isOpen && hasQuery;
+
   const selectedMeta = useMemo(
-    () => findFriendByKey(friendList, value, valueKey === 'id' ? 'id' : 'auto'),
+    () => (value ? findFriendByKey(friendList, value, valueKey === 'id' ? 'id' : 'auto') : null),
     [friendList, value, valueKey]
   );
 
+  const indexedFriends = useMemo(
+    () =>
+      friendList.map((f) => {
+        const meta = resolveFriendMeta(f);
+        const nameLower = String(meta.name || '').toLowerCase();
+        const universeLower = String(meta.universe || '').toLowerCase();
+        const codeLower = String(f.code || '').toLowerCase();
+        return {
+          meta,
+          nameLower,
+          universeLower,
+          searchKey: `${universeLower} ${nameLower} ${codeLower}`,
+        };
+      }),
+    [friendList]
+  );
+
   const filteredOptions = useMemo(() => {
-  const term = query.trim().toLowerCase();
-  if (!term) return friendList.slice(0, 25).map(resolveFriendMeta);
+    const term = trimmedQuery.toLowerCase();
+    if (!term) return [];
 
-  const searchWords = term.split(/\s+/).filter(Boolean);
-  const results = [];
+    const searchWords = term.split(/\s+/).filter(Boolean);
+    const matches = [];
 
-  for (let i = 0; i < friendList.length; i++) {
-    const f = friendList[i];
-    const meta = resolveFriendMeta(f);
-    const searchKey = `${meta.universe || ''} ${meta.name || ''} ${f.code || ''}`.toLowerCase();
+    for (let i = 0; i < indexedFriends.length; i++) {
+      const item = indexedFriends[i];
+      if (!searchWords.every((word) => item.searchKey.includes(word))) continue;
 
-    if (searchWords.every((word) => searchKey.includes(word))) {
-      results.push(meta);
-      if (results.length >= 25) break;
+      let score = 0;
+      if (item.nameLower === term || item.universeLower === term) score += 100;
+      else if (item.nameLower.startsWith(term) || item.universeLower.startsWith(term)) score += 50;
+      if (searchWords.includes(item.universeLower)) score += 20;
+      if (item.nameLower.startsWith(searchWords[0])) score += 10;
+
+      matches.push({ meta: item.meta, score });
     }
-  }
-  return results;
-}, [friendList, query]);
+
+    matches.sort((a, b) => b.score - a.score);
+    return matches.map((m) => m.meta);
+  }, [indexedFriends, trimmedQuery]);
 
   useEffect(() => {
-  const handleClickOutside = (e) => {
-    if (wrapperRef.current && !wrapperRef.current.contains(e.target)) {
-      setIsOpen(false);
-      // Nếu KHÔNG dùng onSearchChange (các form chọn nhân vật thường) thì mới xóa query
-      if (!onSearchChange) {
-        setQuery('');
+    const handleClickOutside = (e) => {
+      if (wrapperRef.current && !wrapperRef.current.contains(e.target)) {
+        setIsOpen(false);
+        // Nếu KHÔNG dùng onSearchChange (các form chọn nhân vật thường) thì mới xóa query
+        if (!onSearchChange) {
+          setQuery('');
+        }
       }
-    }
-  };
-  document.addEventListener('mousedown', handleClickOutside);
-  return () => document.removeEventListener('mousedown', handleClickOutside);
-}, [onSearchChange]);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [onSearchChange]);
 
   const handleSelectItem = (meta) => {
     if (!meta) return;
@@ -90,25 +115,37 @@ const FriendSelectInput = ({
     setIsOpen(false);
   };
 
+  useEffect(() => {
+    optionRefs.current.length = filteredOptions.length;
+    if (!showDropdown) return;
+    optionRefs.current[highlightIdx]?.scrollIntoView({ block: 'nearest' });
+  }, [highlightIdx, showDropdown, filteredOptions.length]);
+
   const handleKeyDown = (e) => {
-    if (!isOpen && (e.key === 'ArrowDown' || e.key === 'Enter')) {
-      setIsOpen(true);
+    if (e.key === 'Escape') {
+      setIsOpen(false);
+      if (!onSearchChange) setQuery('');
       return;
     }
-    if (!isOpen) return;
+
+    if (!showDropdown) {
+      if (hasQuery && (e.key === 'ArrowDown' || e.key === 'Enter')) {
+        setIsOpen(true);
+      }
+      return;
+    }
 
     if (e.key === 'ArrowDown') {
+      if (filteredOptions.length === 0) return;
       e.preventDefault();
-      setHighlightIdx((prev) => (prev + 1) % Math.max(filteredOptions.length, 1));
+      setHighlightIdx((prev) => (prev + 1) % filteredOptions.length);
     } else if (e.key === 'ArrowUp') {
+      if (filteredOptions.length === 0) return;
       e.preventDefault();
-      setHighlightIdx((prev) => (prev - 1 + filteredOptions.length) % Math.max(filteredOptions.length, 1));
+      setHighlightIdx((prev) => (prev - 1 + filteredOptions.length) % filteredOptions.length);
     } else if (e.key === 'Enter' && filteredOptions[highlightIdx]) {
       e.preventDefault();
       handleSelectItem(filteredOptions[highlightIdx]);
-    } else if (e.key === 'Escape') {
-      setIsOpen(false);
-      setQuery('');
     }
   };
 
@@ -127,15 +164,19 @@ const FriendSelectInput = ({
           <div className="flex items-center gap-1.5 min-w-0">
             {selectedMeta.avatarUrl && (
               <img
+                key={selectedMeta.avatarUrl}
                 src={selectedMeta.avatarUrl}
                 alt={selectedMeta.name}
+                decoding="async"
                 className="w-5 h-5 rounded object-cover shrink-0 bg-black/50"
-                onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
               />
             )}
             <span className="font-bold text-[#EDE6D6] truncate">{selectedMeta.name}</span>
             {selectedMeta.universe && (
-              <span className={`text-xs px-2 py-0.5 font-bold px-1.5 py-0.2 rounded border shrink-0 ${theme.badge}`}>
+              <span className={`text-xs font-bold px-1.5 py-0.5 rounded border shrink-0 ${theme.badge}`}>
                 {selectedMeta.universe}
               </span>
             )}
@@ -167,7 +208,7 @@ const FriendSelectInput = ({
             setQuery(val);
             setIsOpen(true);
             setHighlightIdx(0);
-            onSearchChange?.(val); // <-- GỬI TỪ KHÓA LÊN FriendList NGAY LẬP TỨC
+            onSearchChange?.(val);
           }}
           onKeyDown={handleKeyDown}
           placeholder={selectedMeta ? `${selectedMeta.name} (${selectedMeta.universe})` : placeholder}
@@ -175,7 +216,7 @@ const FriendSelectInput = ({
         />
       )}
 
-      {isOpen && (
+      {showDropdown && (
         <div
           className={`absolute left-0 right-0 mt-1 max-h-60 overflow-y-auto bg-[#141210] border ${theme.dropdownBorder} rounded-lg shadow-2xl z-50`}
         >
@@ -185,6 +226,9 @@ const FriendSelectInput = ({
             filteredOptions.map((meta, idx) => (
               <button
                 key={meta.name_id || meta.id || idx}
+                ref={(el) => {
+                  optionRefs.current[idx] = el;
+                }}
                 type="button"
                 onMouseEnter={() => setHighlightIdx(idx)}
                 onClick={() => handleSelectItem(meta)}
@@ -195,10 +239,15 @@ const FriendSelectInput = ({
                 <div className="flex items-center gap-2 min-w-0">
                   {meta.avatarUrl && (
                     <img
+                      key={meta.avatarUrl}
                       src={meta.avatarUrl}
                       alt={meta.name}
+                      loading="lazy"
+                      decoding="async"
                       className="w-9 h-9 rounded object-cover shrink-0 bg-black/50"
-                      onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                      onError={(e) => {
+                        e.currentTarget.style.display = 'none';
+                      }}
                     />
                   )}
                   <span className="font-semibold truncate">{meta.name}</span>
