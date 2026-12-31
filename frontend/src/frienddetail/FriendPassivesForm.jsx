@@ -87,7 +87,7 @@ const FriendPassivesForm = ({ passives = [], effectDict = [], onChangePassives }
   };
 
   return (
-    <div className="bg-[#1C1A17] p-4 rounded-xl border border-[#3B332A] flex flex-col gap-3 shadow-lg">
+    <div className="bg-[#1C1A17] p-3 sm:p-4 rounded-xl border border-[#3B332A] flex flex-col gap-3 shadow-lg">
       <datalist id="passive-hp-cond-presets">
         {HP_CONDITION_PRESETS.map((p) => <option key={p} value={p} />)}
       </datalist>
@@ -95,7 +95,7 @@ const FriendPassivesForm = ({ passives = [], effectDict = [], onChangePassives }
         {DMG_SOURCE_PRESETS.map((s) => <option key={s} value={s} />)}
       </datalist>
 
-      <div className="flex items-center justify-between border-b border-[#2E2821] pb-2">
+      <div className="flex items-center justify-between gap-2 border-b border-[#2E2821] pb-2">
         <h3 className="text-sm font-serif font-bold text-[#E6C78A] uppercase tracking-wider">
           Passives ({passives.length})
         </h3>
@@ -118,7 +118,7 @@ const FriendPassivesForm = ({ passives = [], effectDict = [], onChangePassives }
               },
             ])
           }
-          className="bg-[#292217] hover:bg-[#382E1F] text-[#E6C78A] border border-[#6E5836] text-xs font-bold px-3 py-1.5 rounded-lg"
+          className="shrink-0 whitespace-nowrap bg-[#292217] hover:bg-[#382E1F] text-[#E6C78A] border border-[#6E5836] text-xs font-bold px-3 py-1.5 rounded-lg"
         >
           Add Passive
         </button>
@@ -139,62 +139,69 @@ const FriendPassivesForm = ({ passives = [], effectDict = [], onChangePassives }
           const isDmgReduction = upperCode === 'DMG_REDUCTION';
 
           return (
-            <div key={item.id || `passive-${idx}`} className="bg-[#141210] p-3.5 rounded-lg border border-[#332C24] flex flex-col gap-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-extrabold text-[#C8A464] mr-1">Passive {idx + 1}</span>
-                  {iconUrl && (
-                    <img
-                      key={iconUrl}
-                      src={iconUrl}
-                      alt={upperCode}
-                      className="w-5 h-5 object-contain"
-                      onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                    />
-                  )}
-                  <select
-                    value={item.trigger_type || 'PASSIVE'}
-                    onChange={(e) => handleFieldChange(idx, 'trigger_type', e.target.value)}
-                    className="bg-[#1C1A17] border border-[#6E5836] text-[#E6C78A] text-xs font-bold rounded px-2.5 py-1.5 outline-none"
-                  >
-                    {PASSIVE_TRIGGER_OPTIONS.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
-                  </select>
-                  <select
-                    value={item.target || 'SELF'}
-                    onChange={(e) => handleFieldChange(idx, 'target', e.target.value)}
-                    className="bg-[#1C1A17] border border-[#3B664E] text-[#84C7A0] text-xs font-bold rounded px-2.5 py-1.5 outline-none"
-                  >
-                    {PASSIVE_TARGETS.map((tg) => <option key={tg} value={tg}>[{tg}]</option>)}
-                  </select>
+            <div key={item.id || `passive-${idx}`} className="bg-[#141210] p-3 sm:p-3.5 rounded-lg border border-[#332C24] flex flex-col gap-3">
+              {/* Header: giữ nút X luôn ở góc phải trên mobile */}
+              <div className="flex items-start sm:items-center justify-between gap-2">
+                <div className="flex-1 min-w-0 flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-xs font-extrabold text-[#C8A464]">Passive {idx + 1}</span>
+                    {iconUrl && (
+                      <img
+                        key={iconUrl}
+                        src={iconUrl}
+                        alt={upperCode}
+                        className="w-5 h-5 object-contain shrink-0"
+                        onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                      />
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto min-w-0">
+                    <select
+                      value={item.trigger_type || 'PASSIVE'}
+                      onChange={(e) => handleFieldChange(idx, 'trigger_type', e.target.value)}
+                      className="flex-1 sm:flex-none min-w-0 max-w-full bg-[#1C1A17] border border-[#6E5836] text-[#E6C78A] text-xs font-bold rounded px-2.5 py-1.5 outline-none"
+                    >
+                      {PASSIVE_TRIGGER_OPTIONS.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+                    </select>
+                    <select
+                      value={item.target || 'SELF'}
+                      onChange={(e) => handleFieldChange(idx, 'target', e.target.value)}
+                      className="shrink-0 max-w-full bg-[#1C1A17] border border-[#3B664E] text-[#84C7A0] text-xs font-bold rounded px-2.5 py-1.5 outline-none"
+                    >
+                      {PASSIVE_TARGETS.map((tg) => <option key={tg} value={tg}>[{tg}]</option>)}
+                    </select>
+                  </div>
                 </div>
 
                 <button
                   type="button"
                   onClick={() => onChangePassives(passives.filter((_, i) => i !== idx))}
-                  className="w-7 h-7 flex items-center justify-center bg-[#2B1717] hover:bg-[#472222] text-[#E08B96] hover:text-white border border-[#633232] rounded text-xs font-bold"
+                  aria-label="Remove Passive"
+                  className="w-7 h-7 shrink-0 flex items-center justify-center bg-[#2B1717] hover:bg-[#472222] text-[#E08B96] hover:text-white border border-[#633232] rounded text-xs font-bold"
                 >
                   X
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-12 gap-2 items-end">
-                <div className="col-span-2 sm:col-span-2">
-                  <label className="block text-[10px] text-[#9E917A] mb-0.5">Effect Group</label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-12 gap-2 items-end">
+                <div className="col-span-2 sm:col-span-2 lg:col-span-2 min-w-0">
+                  <label className="block text-[10px] text-[#9E917A] mb-0.5 truncate">Effect Group</label>
                   <select
                     value={activeGroup}
                     onChange={(e) => handleFieldChange(idx, 'ui_group', e.target.value)}
-                    className="w-full bg-[#0D0C0B] border border-[#453C31] text-[#DFD5C0] text-xs rounded px-2 py-1.5 outline-none"
+                    className="w-full min-w-0 bg-[#0D0C0B] border border-[#453C31] text-[#DFD5C0] text-xs rounded px-2 py-1.5 outline-none"
                   >
                     {effectGroups.map((g) => <option key={g} value={g}>{g}</option>)}
                   </select>
                 </div>
 
-                <div className="col-span-2 sm:col-span-3">
-                  <label className="block text-[10px] text-[#9E917A] mb-0.5">Effect Code</label>
+                <div className="col-span-2 sm:col-span-2 lg:col-span-3 min-w-0">
+                  <label className="block text-[10px] text-[#9E917A] mb-0.5 truncate">Effect Code</label>
                   <select
                     value={item.effect_code || ''}
                     onChange={(e) => handleFieldChange(idx, 'effect_code', e.target.value)}
-                    className="w-full bg-[#0D0C0B] border border-[#453C31] text-[#E6C78A] font-bold text-xs rounded px-2 py-1.5 outline-none"
+                    className="w-full min-w-0 bg-[#0D0C0B] border border-[#453C31] text-[#E6C78A] font-bold text-xs rounded px-2 py-1.5 outline-none"
                   >
                     {!displayEffects.some((d) => d.effect_code === item.effect_code) && item.effect_code && (
                       <option value={item.effect_code}>{item.effect_code}</option>
@@ -205,8 +212,8 @@ const FriendPassivesForm = ({ passives = [], effectDict = [], onChangePassives }
                   </select>
                 </div>
 
-                <div className="col-span-1 sm:col-span-1">
-                  <label className="block text-[10px] text-[#9E917A] mb-0.5">Dir</label>
+                <div className="col-span-1 sm:col-span-1 lg:col-span-1 min-w-0">
+                  <label className="block text-[10px] text-[#9E917A] mb-0.5 whitespace-nowrap">Dir</label>
                   <select
                     value={item.direction || 'UP'}
                     onChange={(e) => handleFieldChange(idx, 'direction', e.target.value)}
@@ -219,8 +226,8 @@ const FriendPassivesForm = ({ passives = [], effectDict = [], onChangePassives }
                   </select>
                 </div>
 
-                <div className="col-span-1 sm:col-span-1">
-                  <label className="block text-[10px] text-[#9E917A] mb-0.5">Val</label>
+                <div className="col-span-1 sm:col-span-1 lg:col-span-1 min-w-0">
+                  <label className="block text-[10px] text-[#9E917A] mb-0.5 whitespace-nowrap">Val</label>
                   <input
                     type="number"
                     step="0.05"
@@ -230,8 +237,8 @@ const FriendPassivesForm = ({ passives = [], effectDict = [], onChangePassives }
                   />
                 </div>
 
-                <div className="col-span-2 sm:col-span-2">
-                  <label className="block text-[10px] text-[#9E917A] mb-0.5">
+                <div className="col-span-2 sm:col-span-2 lg:col-span-2 min-w-0">
+                  <label className="block text-[10px] text-[#9E917A] mb-0.5 truncate">
                     {isDmgReduction ? 'From (Bullet / Ele / Tag)' : 'Condition (Optional)'}
                   </label>
                   <input
@@ -240,24 +247,24 @@ const FriendPassivesForm = ({ passives = [], effectDict = [], onChangePassives }
                     value={item.condition_text || ''}
                     onChange={(e) => handleFieldChange(idx, 'condition_text', e.target.value)}
                     placeholder={isDmgReduction ? 'Empty = Any DMG' : 'e.g. Youkai, Slash...'}
-                    className="w-full bg-[#0D0C0B] border border-[#453C31] text-[#D4BEE6] font-semibold text-xs rounded px-2 py-1.5 outline-none"
+                    className="w-full min-w-0 bg-[#0D0C0B] border border-[#453C31] text-[#D4BEE6] font-semibold text-xs rounded px-2 py-1.5 outline-none"
                   />
                 </div>
 
-                <div className="col-span-2 sm:col-span-1">
-                  <label className="block text-[10px] text-[#9E917A] mb-0.5">HP Cond</label>
+                <div className="col-span-2 sm:col-span-2 lg:col-span-1 min-w-0">
+                  <label className="block text-[10px] text-[#9E917A] mb-0.5 whitespace-nowrap">HP Cond</label>
                   <input
                     type="text"
                     list="passive-hp-cond-presets"
                     value={item.hp_condition || ''}
                     onChange={(e) => handleFieldChange(idx, 'hp_condition', e.target.value)}
                     placeholder="<= 25%"
-                    className="w-full bg-[#0D0C0B] border border-[#633232] text-[#F0A8B1] font-bold text-center text-xs rounded px-1.5 py-1.5 outline-none"
+                    className="w-full min-w-0 bg-[#0D0C0B] border border-[#633232] text-[#F0A8B1] font-bold text-center text-xs rounded px-1.5 py-1.5 outline-none"
                   />
                 </div>
 
-                <div className="col-span-1 sm:col-span-1">
-                  <label className="block text-[10px] text-[#9E917A] mb-0.5">Turn</label>
+                <div className="col-span-1 sm:col-span-1 lg:col-span-1 min-w-0">
+                  <label className="block text-[10px] text-[#9E917A] mb-0.5 whitespace-nowrap">Turn</label>
                   <input
                     type="number"
                     min="0"
@@ -267,8 +274,8 @@ const FriendPassivesForm = ({ passives = [], effectDict = [], onChangePassives }
                   />
                 </div>
 
-                <div className="col-span-1 sm:col-span-1">
-                  <label className="block text-[10px] text-[#9E917A] mb-0.5">Chance %</label>
+                <div className="col-span-1 sm:col-span-1 lg:col-span-1 min-w-0">
+                  <label className="block text-[10px] text-[#9E917A] mb-0.5 whitespace-nowrap">Chance %</label>
                   <input
                     type="number"
                     min="1"

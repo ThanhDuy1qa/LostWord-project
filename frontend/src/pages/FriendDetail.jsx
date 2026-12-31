@@ -1129,13 +1129,14 @@ const FriendDetail = () => {
                             key={idx}
                             className="bg-[#141210]/38 p-3.5 rounded-lg border border-[#332C24]/70 flex flex-col gap-2"
                           >
-                            <div className="flex flex-wrap items-center gap-2 text-sm sm:text-base">
-                              <span className="text-xs sm:text-sm font-extrabold text-[#C8A464]">
+                            {/* Dòng 1 (Meta): #index + Trigger + Target */}
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                              <span className="font-extrabold text-[#C8A464]">
                                 #{idx + 1}
                               </span>
 
                               {!isPassiveDefault && (
-                                <span className="inline-flex items-center gap-1.5 bg-[#1C1A17]/65 border border-[#5E4673] text-[#D4BEE6] text-xs font-bold rounded px-2.5 py-0.5">
+                                <span className="inline-flex items-center gap-1.5 bg-[#1C1A17]/65 border border-[#5E4673] text-[#D4BEE6] font-bold rounded px-2 py-0.5">
                                   {triggerIconUrl && (
                                     <img
                                       key={triggerIconUrl}
@@ -1143,7 +1144,7 @@ const FriendDetail = () => {
                                       alt={triggerLabel}
                                       loading="lazy"
                                       decoding="async"
-                                      className="w-4 h-4 object-contain"
+                                      className="w-3.5 h-3.5 object-contain shrink-0"
                                       onError={(e) => {
                                         e.currentTarget.style.display = 'none';
                                       }}
@@ -1156,7 +1157,10 @@ const FriendDetail = () => {
                               {!isBarrierGroup && !isElementGroup && item.target && (
                                 <span className="text-cyan-300 font-bold">[{item.target}]</span>
                               )}
+                            </div>
 
+                            {/* Dòng 2 (Effect): Icon + Tên Effect + Giá trị + Duration */}
+                            <div className="flex flex-wrap items-center gap-1.5 text-sm sm:text-base">
                               {iconUrl && (
                                 <img
                                   key={iconUrl}
@@ -1164,14 +1168,14 @@ const FriendDetail = () => {
                                   alt={upperCode}
                                   loading="lazy"
                                   decoding="async"
-                                  className="w-5 h-5 object-contain"
+                                  className="w-5 h-5 object-contain shrink-0"
                                   onError={(e) => {
                                     e.currentTarget.style.display = 'none';
                                   }}
                                 />
                               )}
 
-                              <span className="font-bold text-[#EDE6D6] drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
+                              <span className="font-bold text-[#EDE6D6] break-words drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
                                 {effectLabel}
                               </span>
 
@@ -1213,7 +1217,7 @@ const FriendDetail = () => {
                                               alt={bName}
                                               loading="lazy"
                                               decoding="async"
-                                              className="w-4 h-4 object-contain"
+                                              className="w-4 h-4 object-contain shrink-0"
                                               onError={(e) => {
                                                 e.currentTarget.style.display = 'none';
                                               }}
@@ -1243,7 +1247,7 @@ const FriendDetail = () => {
                                               alt={st.label}
                                               loading="lazy"
                                               decoding="async"
-                                              className="w-3.5 h-3.5 object-contain"
+                                              className="w-3.5 h-3.5 object-contain shrink-0"
                                               onError={(e) => {
                                                 e.currentTarget.style.display = 'none';
                                               }}
@@ -1303,69 +1307,75 @@ const FriendDetail = () => {
                         return (
                           <div
                             key={idx}
-                            className="bg-[#141210]/38 p-3.5 rounded-lg border border-[#332C24]/70 flex flex-wrap items-center gap-2 text-sm"
+                            className="bg-[#141210]/38 p-3.5 rounded-lg border border-[#332C24]/70 flex flex-col gap-2 text-sm"
                           >
-                            <span className="text-xs font-extrabold text-[#C8A464]">
-                              Passive {idx + 1}
-                            </span>
-
-                            {iconUrl && (
-                              <img
-                                key={iconUrl}
-                                src={iconUrl}
-                                alt={upperCode}
-                                loading="lazy"
-                                decoding="async"
-                                className="w-5 h-5 object-contain"
-                                onError={(e) => {
-                                  e.currentTarget.style.display = 'none';
-                                }}
-                              />
-                            )}
-
-                            {!isPassiveDefault && (
-                              <span className="bg-[#1C1A17]/65 border border-[#6E5836] text-[#E6C78A] text-xs font-bold rounded px-2 py-0.5">
-                                {PASSIVE_TRIGGER_LABELS[triggerType] || formatLabel(triggerType)}
+                            {/* DÒNG 1: Nhãn Passive + Trigger + Target + Chance */}
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                              <span className="font-extrabold text-[#C8A464]">
+                                Passive {idx + 1}
                               </span>
-                            )}
 
-                            <span className="text-cyan-300 font-bold">
-                              [{item.target || 'SELF'}]
-                            </span>
+                              {!isPassiveDefault && (
+                                <span className="bg-[#1C1A17]/65 border border-[#6E5836] text-[#E6C78A] font-bold rounded px-2 py-0.5">
+                                  {PASSIVE_TRIGGER_LABELS[triggerType] || formatLabel(triggerType)}
+                                </span>
+                              )}
 
-                            <span className="font-bold text-[#EDE6D6] drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
-                              {baseLabel}
-                            </span>
-
-                            <span
-                              className={`font-extrabold ${
-                                item.direction === 'DOWN' ? 'text-[#E08B96]' : 'text-[#84C7A0]'
-                              }`}
-                            >
-                              {signedValue}
-                            </span>
-
-                            {!isDmgReduction && item.condition_text && (
-                              <span className="text-xs text-[#D4BEE6] bg-[#1C1A17]/65 border border-[#453C31]/80 px-2 py-0.5 rounded">
-                                {item.condition_text}
+                              <span className="text-cyan-300 font-bold">
+                                [{item.target || 'SELF'}]
                               </span>
-                            )}
 
-                            {item.hp_condition && (
-                              <span className="text-xs text-[#F0A8B1] font-bold bg-[#2B1717]/65 border border-[#633232] px-2 py-0.5 rounded">
-                                HP {item.hp_condition}
+                              <span className="text-[#8EC5DB] font-semibold ml-auto">
+                                {item.chance ?? 100}% chance
                               </span>
-                            )}
+                            </div>
 
-                            {Number(item.duration) > 0 && (
-                              <span className="text-xs text-[#DFD5C0]">
-                                ({item.duration} turn{Number(item.duration) > 1 ? 's' : ''})
+                            {/* DÒNG 2: Icon + Tên Effect + Giá trị + Điều kiện */}
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {iconUrl && (
+                                <img
+                                  key={iconUrl}
+                                  src={iconUrl}
+                                  alt={upperCode}
+                                  loading="lazy"
+                                  decoding="async"
+                                  className="w-5 h-5 object-contain shrink-0"
+                                  onError={(e) => {
+                                    e.currentTarget.style.display = 'none';
+                                  }}
+                                />
+                              )}
+
+                              <span className="font-bold text-[#EDE6D6] break-words drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
+                                {baseLabel}
                               </span>
-                            )}
 
-                            <span className="text-xs text-[#8EC5DB] font-semibold">
-                              ({item.chance ?? 100}% chance)
-                            </span>
+                              <span
+                                className={`font-extrabold ${
+                                  item.direction === 'DOWN' ? 'text-[#E08B96]' : 'text-[#84C7A0]'
+                                }`}
+                              >
+                                {signedValue}
+                              </span>
+
+                              {Number(item.duration) > 0 && (
+                                <span className="text-xs text-[#DFD5C0]">
+                                  ({item.duration} turn{Number(item.duration) > 1 ? 's' : ''})
+                                </span>
+                              )}
+
+                              {!isDmgReduction && item.condition_text && (
+                                <span className="text-xs text-[#D4BEE6] bg-[#1C1A17]/65 border border-[#453C31]/80 px-2 py-0.5 rounded">
+                                  {item.condition_text}
+                                </span>
+                              )}
+
+                              {item.hp_condition && (
+                                <span className="text-xs text-[#F0A8B1] font-bold bg-[#2B1717]/65 border border-[#633232] px-2 py-0.5 rounded">
+                                  HP {item.hp_condition}
+                                </span>
+                              )}
+                            </div>
                           </div>
                         );
                       })}
