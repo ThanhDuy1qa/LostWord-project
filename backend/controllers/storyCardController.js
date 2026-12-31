@@ -184,7 +184,12 @@ const addStoryCard = async (req, res) => {
 const getStoryCardStats = async (req, res) => {
   try {
     const { id } = req.params;
-    
+    if (storyCardsCache) {
+      const cached = storyCardsCache.find((c) => String(c.storycard_id) === String(id));
+      if (cached) {
+        return res.status(200).json(cached.stats || { is_random: false, data: null });
+      }
+    }
     const [[exStats], [normalStats]] = await Promise.all([
       pool.query('SELECT * FROM storycardexstat WHERE storycard_id = ?', [id]),
       pool.query('SELECT * FROM storycardstat WHERE storycard_id = ?', [id])
@@ -332,7 +337,12 @@ const getEffectDictionary = async (req, res) => {
 const getStoryCardEffects = async (req, res) => {
   try {
     const { id } = req.params;
-    
+    if (storyCardsCache) {
+      const cached = storyCardsCache.find((c) => String(c.storycard_id) === String(id));
+      if (cached) {
+        return res.status(200).json(Array.isArray(cached.effects) ? cached.effects : []);
+      }
+    }
     const baseQuery = `
       SELECT sce.*, eff.* 
       FROM storycardeffect sce
@@ -369,6 +379,13 @@ const getStoryCardEffects = async (req, res) => {
 const getStoryCardById = async (req, res) => {
   try {
     const { id } = req.params;
+    if (storyCardsCache) {
+      const cached = storyCardsCache.find((c) => String(c.storycard_id) === String(id));
+      if (cached) {
+        const { effects, stats, ...cardData } = cached;
+        return res.status(200).json(cardData);
+      }
+    }
     const [rows] = await pool.query('SELECT * FROM storycard WHERE storycard_id = ?', [id]);
     if (rows.length === 0) {
       return res.status(404).json({ error: "Không tìm thấy Story Card" });

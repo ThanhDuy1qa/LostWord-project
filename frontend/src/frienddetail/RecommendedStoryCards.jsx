@@ -2,12 +2,13 @@
 import React, { useState, useMemo, memo } from 'react';
 import { Link } from 'react-router-dom';
 import { normalizeEffectDisplayItem } from '../utils/friendDetailHelpers';
-import { getStoryCardImageUrl, toCloudImageUrl } from '../utils/imageUtils'
+import { getStoryCardImageUrl, toCloudImageUrl, applyCloudinaryTransform } from '../utils/imageUtils';
 
 const StoryCardRecommendationItem = memo(({ card }) => {
-  const cardImgSrc = card.image_url
+  const rawCardImgSrc = card.image_url
     ? getStoryCardImageUrl(card.image_url)
     : toCloudImageUrl('/image/ui/NoCard.webp');
+  const cardImgSrc = applyCloudinaryTransform(rawCardImgSrc, 'c_limit,w_320,q_auto:good,f_auto');
 
     
   const rawEffectsList =
@@ -30,8 +31,8 @@ const StoryCardRecommendationItem = memo(({ card }) => {
       to={`/storycard/${card.storycard_id}`}
       className="group py-3 px-1.5 flex items-start gap-3.5 border-b border-[#2E2821]/70 hover:bg-[#1C1A17]/45 transition-colors rounded-md"
     >
-      {/* Ảnh Story Card sạch, không đè số góc */}
-      <div className="w-12 h-[68px] sm:w-14 sm:h-20 shrink-0 rounded-md overflow-hidden bg-[#0D0C0B] mt-0.5">
+      {/* Ảnh Story Card tỷ lệ 2:1, nét và không bị cắt hai bên */}
+      <div className="w-24 sm:w-28 aspect-[2/1] shrink-0 rounded-md overflow-hidden bg-[#0D0C0B] mt-0.5">
         <img
           src={cardImgSrc}
           alt={card.name}
@@ -268,8 +269,8 @@ const RecommendedStoryCards = ({
       {loading && !activeCalculatorData ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-2 animate-pulse">
           {[1, 2, 3, 4, 5, 6].map((n) => (
-            <div key={n} className="h-20 border-b border-[#2E2821]/60 flex items-center gap-3">
-              <div className="w-12 h-16 bg-[#24201B] rounded" />
+            <div key={n} className="min-h-[68px] py-3 border-b border-[#2E2821]/60 flex items-center gap-3">
+              <div className="w-24 sm:w-28 aspect-[2/1] bg-[#24201B] rounded shrink-0" />
               <div className="flex-1 flex flex-col gap-2">
                 <div className="h-4 w-1/2 bg-[#24201B] rounded" />
                 <div className="h-3 w-3/4 bg-[#1C1915] rounded" />

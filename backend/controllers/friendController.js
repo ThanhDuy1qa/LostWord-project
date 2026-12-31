@@ -15,13 +15,24 @@ const FRIENDS_CACHE_TTL = 60 * 60 * 1000; // Cache danh sách nhân vật 1 gi�
 let cachedSearchIndex = null;
 let cachedSearchIndexTime = 0;
 
+const friendDetailCache = new Map();
+const MAX_FRIEND_DETAIL_CACHE = 150;
+
+const setFriendDetailCache = (key, data) => {
+  if (friendDetailCache.size >= MAX_FRIEND_DETAIL_CACHE) {
+    const oldestKey = friendDetailCache.keys().next().value;
+    if (oldestKey !== undefined) friendDetailCache.delete(oldestKey);
+  }
+  friendDetailCache.set(key, { data, time: Date.now() });
+};
+
 const invalidateFriendsCache = () => {
   cachedFriendsList = null;
   cachedFriendsTime = 0;
   cachedSearchIndex = null;
   cachedSearchIndexTime = 0;
+  friendDetailCache.clear();
 };
-
 const getValidEffectCodes = async (connection) => {
   const now = Date.now();
   if (cachedEffectCodes && now - cachedEffectTime < 5 * 60 * 1000) {
@@ -729,6 +740,12 @@ const getFriendJsonData = async (req, res) => {
 const getFriendById = async (req, res) => {
   try {
     const { id } = req.params;
+    const cacheKey = String(id).trim();
+    const now = Date.now();
+    const cached = friendDetailCache.get(cacheKey);
+    if (cached && now - cached.time < FRIENDS_CACHE_TTL) {
+      return res.status(200).json(cached.data);
+    }
 
     const [
       [friends],
@@ -738,7 +755,11 @@ const getFriendById = async (req, res) => {
       [skillEffects],
       [abilities],
       [passives],
-      [spellcards]
+      [spellcards],
+      [effects],
+      [bullets],
+      [props],
+      [killers]
     ] = await Promise.all([
       pool.query(`
         SELECT f.*, COALESCE(NULLIF(f.image_url, ''), base.image_url) AS image_url
@@ -782,7 +803,45 @@ const getFriendById = async (req, res) => {
         WHERE fp.friend_id = ? 
         ORDER BY fp.passive_index
       `, [id]),
-      pool.query('SELECT * FROM spellcard WHERE friend_id = ? ORDER BY card_index', [id])
+      pool.query('SELECT * FROM spellcard WHERE friend_id = ? ORDER BY card_index', [id]),
+      pool.query(`
+        SELECT sce.spellcard_id, sce.effect_type, sce.effect_index, sce.target, sce.effect_code, sce.direction,
+               sce.value, sce.duration, sce.is_infinite,
+               COALESCE(eff.effect_group, '') AS ui_group, COALESCE(eff.effect_name, '') AS effect_name 
+        FROM spellcardeffect sce
+        INNER JOIN spellcard sc ON sce.spellcard_id = sc.spellcard_id
+        LEFT JOIN effect eff ON sce.effect_code = eff.effect_code
+        WHERE sc.friend_id = ?
+        ORDER BY sce.effect_index
+      `, [id]),
+      pool.query(`
+        SELECT bl.*
+        FROM bulletline bl
+        INNER JOIN spellcard sc ON bl.spellcard_id = sc.spellcard_id
+        WHERE sc.friend_id = ?
+        ORDER BY bl.line_index
+      `, [id]),
+      pool.query(`
+        SELECT 
+          bp.bullet_id, bp.property_index, bp.property_code, bp.target, bp.effect_code,
+          bp.sub_type, bp.direction, bp.value, bp.duration,
+          bpd.property_name, bpd.category, bpd.template_text, bpd.default_value, bpd.icon_url,
+          eff.effect_name
+        FROM bulletproperty bp
+        INNER JOIN bulletline bl ON bp.bullet_id = bl.bullet_id
+        INNER JOIN spellcard sc ON bl.spellcard_id = sc.spellcard_id
+        INNER JOIN bullet_property_dict bpd ON bp.property_code = bpd.property_code
+        LEFT JOIN effect eff ON bp.effect_code = eff.effect_code
+        WHERE sc.friend_id = ?
+        ORDER BY bp.property_index
+      `, [id]),
+      pool.query(`
+        SELECT bk.bullet_id, bk.killer_name
+        FROM bulletkiller bk
+        INNER JOIN bulletline bl ON bk.bullet_id = bl.bullet_id
+        INNER JOIN spellcard sc ON bl.spellcard_id = sc.spellcard_id
+        WHERE sc.friend_id = ?
+      `, [id])
     ]);
 
     if (friends.length === 0) return res.status(404).json({ error: "Không tìm thấy nhân vật" });
@@ -812,140 +871,91 @@ const getFriendById = async (req, res) => {
         }))
     }));
 
-    let formattedSpellcards = [];
-    if (spellcards.length > 0) {
-      const scIds = spellcards.map(sc => sc.spellcard_id);
-
-      const [[effects], [bullets]] = await Promise.all([
-        pool.query(`
-          SELECT sce.spellcard_id, sce.effect_type, sce.effect_index, sce.target, sce.effect_code, sce.direction,
-                 sce.value, sce.duration, sce.is_infinite,
-                 COALESCE(eff.effect_group, '') AS ui_group, COALESCE(eff.effect_name, '') AS effect_name 
-          FROM spellcardeffect sce
-          LEFT JOIN effect eff ON sce.effect_code = eff.effect_code
-          WHERE sce.spellcard_id IN (?) 
-          ORDER BY sce.effect_index
-        `, [scIds]),
-        pool.query('SELECT * FROM bulletline WHERE spellcard_id IN (?) ORDER BY line_index', [scIds])
-      ]);
-
-      const bulletIds = bullets.map(b => b.bullet_id);
-      const propsMap = {};
-      const killersMap = {};
-
-      if (bulletIds.length > 0) {
-        const [[props], [killers]] = await Promise.all([
-          pool.query(`
-            SELECT 
-              bp.bullet_id,
-              bp.property_index,
-              bp.property_code,
-              bp.target,
-              bp.effect_code,
-              bp.sub_type,
-              bp.direction,
-              bp.value,
-              bp.duration,
-              bpd.property_name,
-              bpd.category,
-              bpd.template_text,
-              bpd.default_value,
-              bpd.icon_url,
-              eff.effect_name
-            FROM bulletproperty bp
-            INNER JOIN bullet_property_dict bpd ON bp.property_code = bpd.property_code
-            LEFT JOIN effect eff ON bp.effect_code = eff.effect_code
-            WHERE bp.bullet_id IN (?)
-            ORDER BY bp.property_index
-          `, [bulletIds]),
-          pool.query('SELECT bullet_id, killer_name FROM bulletkiller WHERE bullet_id IN (?)', [bulletIds])
-        ]);
-
-        props.forEach(p => {
-          if (!propsMap[p.bullet_id]) propsMap[p.bullet_id] = [];
-          propsMap[p.bullet_id].push({
-            property_code: p.property_code,
-            property_name: p.property_name,
-            category: p.category,
-            target: p.target,
-            effect_code: p.effect_code,
-            effect_name: p.effect_name || '',
-            sub_type: p.sub_type,
-            direction: p.direction,
-            value: p.value !== null ? Number(p.value) : null,
-            duration: p.duration !== null ? Number(p.duration) : null,
-            icon_url: p.icon_url || '',
-            property_text: formatBulletPropertyText(p)
-          });
-        });
-
-        killers.forEach(k => {
-          if (!killersMap[k.bullet_id]) killersMap[k.bullet_id] = [];
-          killersMap[k.bullet_id].push(k.killer_name);
-        });
-      }
-
-      const effectsMap = {};
-      effects.forEach(e => {
-        if (!effectsMap[e.spellcard_id]) effectsMap[e.spellcard_id] = [];
-        effectsMap[e.spellcard_id].push(e);
+    const propsMap = {};
+    props.forEach(p => {
+      if (!propsMap[p.bullet_id]) propsMap[p.bullet_id] = [];
+      propsMap[p.bullet_id].push({
+        property_code: p.property_code,
+        property_name: p.property_name,
+        category: p.category,
+        target: p.target,
+        effect_code: p.effect_code,
+        effect_name: p.effect_name || '',
+        sub_type: p.sub_type,
+        direction: p.direction,
+        value: p.value !== null ? Number(p.value) : null,
+        duration: p.duration !== null ? Number(p.duration) : null,
+        icon_url: p.icon_url || '',
+        property_text: formatBulletPropertyText(p)
       });
+    });
 
-      const bulletsMap = {};
-      bullets.forEach(b => {
-        if (!bulletsMap[b.spellcard_id]) bulletsMap[b.spellcard_id] = [];
-        const pwr = Number(b.pwr ?? 0);
-        const acc = Number(b.acc ?? 100);
-        const cri = Number(b.cri ?? 0);
-        const bulletCount = Number(b.bullet_count ?? 1);
-        const boostCost = Number(b.boost_cost ?? 0);
+    const killersMap = {};
+    killers.forEach(k => {
+      if (!killersMap[k.bullet_id]) killersMap[k.bullet_id] = [];
+      killersMap[k.bullet_id].push(k.killer_name);
+    });
 
-        bulletsMap[b.spellcard_id].push({
-          id: b.bullet_id,
-          pwr,
-          power: pwr,
-          acc,
-          accuracy: acc,
-          cri,
-          crit_rate: cri,
-          crit: cri,
-          bullet_count: bulletCount,
-          count: bulletCount,
-          boost_cost: boostCost,
-          p_cost: boostCost,
-          damage_type: normalizeDamageType(b.damage_type),
-          element: b.element,
-          bullet_type: b.bullet_type,
-          properties: propsMap[b.bullet_id] || [],
-          killers: killersMap[b.bullet_id] || []
-        });
+    const effectsMap = {};
+    effects.forEach(e => {
+      if (!effectsMap[e.spellcard_id]) effectsMap[e.spellcard_id] = [];
+      effectsMap[e.spellcard_id].push(e);
+    });
+
+    const bulletsMap = {};
+    bullets.forEach(b => {
+      if (!bulletsMap[b.spellcard_id]) bulletsMap[b.spellcard_id] = [];
+      const pwr = Number(b.pwr ?? 0);
+      const acc = Number(b.acc ?? 100);
+      const cri = Number(b.cri ?? 0);
+      const bulletCount = Number(b.bullet_count ?? 1);
+      const boostCost = Number(b.boost_cost ?? 0);
+
+      bulletsMap[b.spellcard_id].push({
+        id: b.bullet_id,
+        pwr,
+        power: pwr,
+        acc,
+        accuracy: acc,
+        cri,
+        crit_rate: cri,
+        crit: cri,
+        bullet_count: bulletCount,
+        count: bulletCount,
+        boost_cost: boostCost,
+        p_cost: boostCost,
+        damage_type: normalizeDamageType(b.damage_type),
+        element: b.element,
+        bullet_type: b.bullet_type,
+        properties: propsMap[b.bullet_id] || [],
+        killers: killersMap[b.bullet_id] || []
       });
+    });
 
-      const mapEffectItem = (e) => ({
-        target: e.target || 'SELF',
-        effect_code: e.effect_code || '',
-        direction: e.direction || 'UP',
-        value: e.value ?? 1,
-        duration: e.duration ?? 1,
-        is_infinite: Boolean(e.is_infinite),
-        effect_text: e.effect_name || '',
-        ui_group: e.ui_group || ''
-      });
+    const mapEffectItem = (e) => ({
+      target: e.target || 'SELF',
+      effect_code: e.effect_code || '',
+      direction: e.direction || 'UP',
+      value: e.value ?? 1,
+      duration: e.duration ?? 1,
+      is_infinite: Boolean(e.is_infinite),
+      effect_text: e.effect_name || '',
+      ui_group: e.ui_group || ''
+    });
 
-      formattedSpellcards = spellcards.map(sc => {
-        const scEffects = effectsMap[sc.spellcard_id] || [];
-        return {
-          id: sc.spellcard_id,
-          card_title: sc.card_title,
-          target_type: sc.target_type,
-          pre_effects: scEffects.filter(e => e.effect_type === 'PRE').map(mapEffectItem),
-          post_effects: scEffects.filter(e => e.effect_type === 'POST').map(mapEffectItem),
-          bullet_lines: bulletsMap[sc.spellcard_id] || []
-        };
-      });
-    }
+    const formattedSpellcards = spellcards.map(sc => {
+      const scEffects = effectsMap[sc.spellcard_id] || [];
+      return {
+        id: sc.spellcard_id,
+        card_title: sc.card_title,
+        target_type: sc.target_type,
+        pre_effects: scEffects.filter(e => e.effect_type === 'PRE').map(mapEffectItem),
+        post_effects: scEffects.filter(e => e.effect_type === 'POST').map(mapEffectItem),
+        bullet_lines: bulletsMap[sc.spellcard_id] || []
+      };
+    });
 
-    res.status(200).json({
+    const payload = {
       ...friend,
       stats: stats[0] || {},
       unit_tags: tags.map(t => t.tag_name),
@@ -974,7 +984,10 @@ const getFriendById = async (req, res) => {
         hp_condition: p.hp_condition || ''
       })),
       spellcards: formattedSpellcards
-    });
+    };
+
+    setFriendDetailCache(cacheKey, payload);
+    res.status(200).json(payload);
   } catch (error) {
     console.error("Lỗi lấy thông tin nhân vật:", error);
     res.status(500).json({ error: "Lỗi server khi lấy dữ liệu nhân vật" });

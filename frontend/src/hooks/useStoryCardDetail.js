@@ -4,21 +4,74 @@ import { storyCardService } from '../services/storyCardService';
 import { friendService } from '../services/friendService';
 import { getStoryCardImageUrl } from '../utils/imageUtils';
 
+let cachedFriendsDetail = null;
+const bestUsersCache = new Map();
+const MAX_BEST_USERS_CACHE = 100;
+
+export const clearStoryCardDetailCache = () => {
+  cachedFriendsDetail = null;
+  bestUsersCache.clear();
+};
+
+const isCanceledError = (err) =>
+  err?.name === 'CanceledError' ||
+  err?.name === 'AbortError' ||
+  err?.code === 'ERR_CANCELED';
+
+const hasAnyCharLockEffect = (list = []) =>
+  Array.isArray(list) &&
+  list.some(
+    (eff) =>
+      String(eff?.role_lock || '').trim().toUpperCase() === 'CHAR' ||
+      (eff?.character_lock !== undefined &&
+        eff?.character_lock !== null &&
+        String(eff.character_lock).trim() !== '' &&
+        String(eff.character_lock) !== '0')
+  );
+
+const setBestUsersCache = (key, value) => {
+  if (bestUsersCache.size >= MAX_BEST_USERS_CACHE) {
+    const oldestKey = bestUsersCache.keys().next().value;
+    if (oldestKey !== undefined) bestUsersCache.delete(oldestKey);
+  }
+  bestUsersCache.set(key, value);
+};
+
 export const useStoryCardDetail = () => {
   const { id } = useParams();
   const location = useLocation();
   const prefetchedCard = location.state?.card || null;
+  const matchesCurrentCard = Boolean(
+    prefetchedCard && String(prefetchedCard.storycard_id) === String(id)
+  );
+  const hasFullPrefetch = Boolean(
+    matchesCurrentCard &&
+      'stats' in prefetchedCard &&
+      Array.isArray(prefetchedCard.effects)
+  );
 
-  const [card, setCard] = useState(
-    prefetchedCard
-      ? { ...prefetchedCard, display_image_url: getStoryCardImageUrl(prefetchedCard.image_url) }
+  const [card, setCard] = useState(() =>
+    matchesCurrentCard
+      ? {
+          ...prefetchedCard,
+          display_image_url:
+            prefetchedCard.display_image_url ||
+            getStoryCardImageUrl(prefetchedCard.image_url),
+        }
       : null
   );
-  const [stats, setStats] = useState(null);
-  const [effects, setEffects] = useState(prefetchedCard?.effects || []);
-  const [dictionary, setDictionary] = useState([]);
-  const [friends, setFriends] = useState([]);
-  const [loading, setLoading] = useState(!prefetchedCard);
+  const [stats, setStats] = useState(() =>
+    hasFullPrefetch ? prefetchedCard.stats : null
+  );
+  const [effects, setEffects] = useState(() =>
+    hasFullPrefetch ? prefetchedCard.effects : []
+  );
+  const [dictionary] = useState([]);
+  const [friends, setFriends] = useState(() => cachedFriendsDetail || []);
+  const [loading, setLoading] = useState(() => !hasFullPrefetch);
+  const [detailReadyId, setDetailReadyId] = useState(() =>
+    hasFullPrefetch ? String(id) : null
+  );
 
   // State danh sách nhân vật có Spell Card (LW / AoE / ST) hưởng lợi nhất
   const [bestUsers, setBestUsers] = useState([]);
@@ -36,59 +89,118 @@ export const useStoryCardDetail = () => {
   }, [friendSearch]);
 
   useEffect(() => {
+    if (!id) return;
+
     let isMounted = true;
     const controller = new AbortController();
+    const currentId = String(id);
+
+    const loadFriendsIfNeeded = async (effectList) => {
+      if (!hasAnyCharLockEffect(effectList)) return;
+      if (cachedFriendsDetail) {
+        if (isMounted) setFriends(cachedFriendsDetail);
+        return;
+      }
+
+      try {
+        const res = await friendService.getAll(controller.signal);
+        if (isMounted && Array.isArray(res)) {
+          cachedFriendsDetail = res;
+          setFriends(res);
+        }
+      } catch (err) {
+        if (isMounted && !isCanceledError(err)) {
+          console.warn('Không thể tải danh sách nhân vật phụ trợ:', err);
+        }
+      }
+    };
 
     const fetchDetailData = async () => {
-      try {
-        if (!prefetchedCard) setLoading(true);
+      const canUseFullPrefetch = Boolean(
+        prefetchedCard &&
+          String(prefetchedCard.storycard_id) === currentId &&
+          'stats' in prefetchedCard &&
+          Array.isArray(prefetchedCard.effects)
+      );
 
-        const [cardRes, statsRes, effectsRes, dictRes, friendsRes] = await Promise.allSettled([
+      if (canUseFullPrefetch) {
+        setCard({
+          ...prefetchedCard,
+          display_image_url:
+            prefetchedCard.display_image_url ||
+            getStoryCardImageUrl(prefetchedCard.image_url),
+        });
+        setStats(prefetchedCard.stats);
+        setEffects(prefetchedCard.effects);
+        setLoading(false);
+        setDetailReadyId(currentId);
+        loadFriendsIfNeeded(prefetchedCard.effects);
+        return;
+      }
+
+      setDetailReadyId(null);
+      setLoading(true);
+      setCard(
+        prefetchedCard && String(prefetchedCard.storycard_id) === currentId
+          ? {
+              ...prefetchedCard,
+              display_image_url:
+                prefetchedCard.display_image_url ||
+                getStoryCardImageUrl(prefetchedCard.image_url),
+            }
+          : null
+      );
+      setStats(null);
+      setEffects([]);
+
+      try {
+        const [cardRes, statsRes, effectsRes] = await Promise.allSettled([
           storyCardService.getById(id, controller.signal),
           storyCardService.getStats(id, controller.signal),
           storyCardService.getEffects(id, controller.signal),
-          storyCardService.getEffectDictionary(controller.signal),
-          friendService.getAll(controller.signal)
         ]);
 
-        if (!isMounted) return;
+        if (!isMounted || controller.signal.aborted) return;
 
+        let cardFound = false;
         if (cardRes.status === 'fulfilled' && cardRes.value) {
+          cardFound = true;
           setCard({
             ...cardRes.value,
-            display_image_url: getStoryCardImageUrl(cardRes.value.image_url)
+            display_image_url: getStoryCardImageUrl(cardRes.value.image_url),
           });
-        } else if (cardRes.status === 'rejected') {
+        } else if (cardRes.status === 'rejected' && !isCanceledError(cardRes.reason)) {
           console.error('Lỗi API /storycards/:id:', cardRes.reason?.response?.data || cardRes.reason);
         }
 
         if (statsRes.status === 'fulfilled') {
           setStats(statsRes.value);
-        } else {
+        } else if (statsRes.status === 'rejected' && !isCanceledError(statsRes.reason)) {
           console.error('Lỗi API /stats:', statsRes.reason?.response?.data || statsRes.reason);
         }
 
+        let loadedEffects = [];
         if (effectsRes.status === 'fulfilled' && Array.isArray(effectsRes.value)) {
-          setEffects(effectsRes.value);
-        } else if (effectsRes.status === 'rejected') {
+          loadedEffects = effectsRes.value;
+          setEffects(loadedEffects);
+        } else if (effectsRes.status === 'rejected' && !isCanceledError(effectsRes.reason)) {
           console.error('Lỗi API /effects:', effectsRes.reason?.response?.data || effectsRes.reason);
         }
 
-        if (dictRes.status === 'fulfilled') {
-          setDictionary(dictRes.value);
-        }
-
-        if (friendsRes.status === 'fulfilled' && Array.isArray(friendsRes.value)) {
-          setFriends(friendsRes.value);
+        setLoading(false);
+        if (cardFound) {
+          setDetailReadyId(currentId);
+          loadFriendsIfNeeded(loadedEffects);
         }
       } catch (error) {
-        console.error('Lỗi không xác định khi tải Story Card:', error);
-      } finally {
-        if (isMounted) setLoading(false);
+        if (isMounted && !isCanceledError(error)) {
+          console.error('Lỗi không xác định khi tải Story Card:', error);
+          setLoading(false);
+        }
       }
     };
 
-    if (id) fetchDetailData();
+    fetchDetailData();
     return () => {
       isMounted = false;
       controller.abort();
@@ -96,14 +208,21 @@ export const useStoryCardDetail = () => {
   }, [id, prefetchedCard]);
 
   useEffect(() => {
-    if (!id) return;
+    if (!id || detailReadyId !== String(id)) return;
+
+    const cacheKey = `${id}|${spellCategory}|${optMode}|${debouncedSearch}`;
+    if (bestUsersCache.has(cacheKey)) {
+      setBestUsers(bestUsersCache.get(cacheKey));
+      setBestUsersLoading(false);
+      return;
+    }
 
     let isMounted = true;
     const controller = new AbortController();
 
-    const fetchBestUsers = async () => {
+    setBestUsersLoading(true);
+    const timer = setTimeout(async () => {
       try {
-        setBestUsersLoading(true);
         const data = await storyCardService.getBestUsers(
           id,
           {
@@ -116,24 +235,26 @@ export const useStoryCardDetail = () => {
         );
 
         if (isMounted) {
-          setBestUsers(Array.isArray(data?.results) ? data.results : []);
+          const results = Array.isArray(data?.results) ? data.results : [];
+          setBestUsersCache(cacheKey, results);
+          setBestUsers(results);
         }
       } catch (err) {
-        if (isMounted && err.name !== 'CanceledError' && err.name !== 'AbortError') {
+        if (isMounted && !isCanceledError(err)) {
           console.error('Lỗi tải danh sách nhân vật phù hợp Story Card:', err?.response?.data || err);
           setBestUsers([]);
         }
       } finally {
         if (isMounted) setBestUsersLoading(false);
       }
-    };
+    }, 50);
 
-    fetchBestUsers();
     return () => {
       isMounted = false;
+      clearTimeout(timer);
       controller.abort();
     };
-  }, [id, spellCategory, optMode, debouncedSearch]);
+  }, [id, detailReadyId, spellCategory, optMode, debouncedSearch]);
 
   return {
     card,

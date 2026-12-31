@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useState, useEffect, useMemo } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { useStoryCardDetail } from '../hooks/useStoryCardDetail';
 import { resolveFriendMeta } from '../utils/friendParsers';
 import {
@@ -9,6 +9,7 @@ import {
   getRoleIconUrl,
   getDirectionIconUrl,
   getStoryCardTypeIconUrl,
+  applyCloudinaryTransform,
 } from '../utils/imageUtils';
 import RarityStars from '../components/RarityStars';
 import RecommendedFriendsForCard from '../components/storycard/RecommendedFriendsForCard';
@@ -37,7 +38,7 @@ const buildFriendImageUrl = (friend) => {
   );
 };
 
-const getCharacterLockInfo = (eff, friendsList = []) => {
+const getCharacterLockInfo = (eff, friendLookupMap) => {
   if (!eff) return null;
 
   const isCharLock =
@@ -51,40 +52,17 @@ const getCharacterLockInfo = (eff, friendsList = []) => {
 
   const rawKey = String(eff.character_lock ?? eff.locked_friend_id ?? eff.friend_id ?? '').trim();
   if (!rawKey) return null;
-  const lowerKey = rawKey.toLowerCase();
 
-  if (Array.isArray(friendsList) && friendsList.length > 0) {
-    for (const f of friendsList) {
-      const meta = resolveFriendMeta(f);
-      if (!meta) continue;
+  const matched = friendLookupMap?.get(rawKey.toLowerCase());
+  if (matched) return matched;
 
-      const candidates = [
-        meta.id !== null && meta.id !== undefined ? String(meta.id).toLowerCase() : '',
-        meta.name_id ? String(meta.name_id).toLowerCase() : '',
-        meta.name ? String(meta.name).trim().toLowerCase() : '',
-        meta.universe && meta.name
-          ? `${String(meta.universe).toLowerCase()} ${String(meta.name).toLowerCase()}`
-          : '',
-      ].filter(Boolean);
-
-      if (candidates.includes(lowerKey)) {
-        const displayLabel = meta.universe
-          ? `[${meta.universe}] ${meta.name}`
-          : meta.name;
-        return {
-          imageUrl: meta.avatarUrl || buildFriendImageUrl(f),
-          friend: { ...f, friend_id: meta.id ?? f.friend_id ?? f.id },
-          label: displayLabel,
-        };
-      }
-    }
-  }
-
-  // Fallback nếu chuỗi có dạng "L1 Reimu Hakurei"
   const match = rawKey.match(/^([A-Za-z0-9<>#&%+=-]+)\s+(.+)$/);
   if (match) {
     return {
-      imageUrl: getFriendDisplayUrl('', match[1], match[2]),
+      imageUrl: applyCloudinaryTransform(
+        getFriendDisplayUrl('', match[1], match[2]),
+        'c_limit,w_120,q_auto:good,f_auto'
+      ),
       friend: null,
       label: `[${match[1]}] ${match[2]}`,
     };
@@ -190,15 +168,62 @@ const StoryCardDetail = () => {
     };
   }, [isImageModalOpen]);
 
-  if (loading) {
+  const location = useLocation();
+  const stateCard = location.state?.card || null;
+
+  const displayCard = card || stateCard;
+  const displayStats = card ? stats : (stateCard?.stats ?? null);
+  const displayEffects = card
+    ? (Array.isArray(effects) ? effects : [])
+    : (Array.isArray(stateCard?.effects) ? stateCard.effects : []);
+
+  const friendLookupMap = useMemo(() => {
+    const map = new Map();
+    if (!Array.isArray(friends)) return map;
+    for (const f of friends) {
+      const meta = resolveFriendMeta(f);
+      if (!meta) continue;
+      const entry = {
+        imageUrl: applyCloudinaryTransform(
+          toCloudImageUrl(meta.avatarUrl || buildFriendImageUrl(f)),
+          'c_limit,w_120,q_auto:good,f_auto'
+        ),
+        friend: { ...f, friend_id: meta.id ?? f.friend_id ?? f.id },
+        label: meta.universe ? `[${meta.universe}] ${meta.name}` : meta.name,
+      };
+      const keys = [
+        meta.id !== null && meta.id !== undefined ? String(meta.id).toLowerCase() : '',
+        meta.name_id ? String(meta.name_id).toLowerCase() : '',
+        meta.name ? String(meta.name).trim().toLowerCase() : '',
+        meta.universe && meta.name
+          ? `${String(meta.universe).toLowerCase()} ${String(meta.name).toLowerCase()}`
+          : '',
+      ].filter(Boolean);
+      for (const k of keys) {
+        if (!map.has(k)) map.set(k, entry);
+      }
+    }
+    return map;
+  }, [friends]);
+
+  if (loading && !displayCard) {
     return (
-      <div className="min-h-screen bg-[#0D0C0B] text-[#E6DEC8] flex justify-center items-center font-serif font-semibold">
-        Loading Story Card details...
+      <div className="min-h-screen bg-[#0D0C0B] text-[#EDE6D6] p-4 sm:p-8">
+        <div className="max-w-7xl mx-auto space-y-6 animate-pulse">
+          <div className="h-9 w-36 bg-[#1C1A17] rounded-md" />
+          <div className="flex flex-col md:flex-row gap-6">
+            <div className="w-full md:w-64 aspect-[2/1] bg-[#1C1A17] rounded-lg" />
+            <div className="flex-1 space-y-3">
+              <div className="h-10 w-2/3 bg-[#1C1A17] rounded" />
+              <div className="h-32 w-full bg-[#141210] rounded-lg" />
+            </div>
+          </div>
+        </div>
       </div>
     );
   }
 
-  if (!card) {
+  if (!displayCard) {
     return (
       <div className="min-h-screen bg-[#0D0C0B] text-[#E6DEC8] flex justify-center items-center font-serif font-semibold">
         Story Card not found!
@@ -206,7 +231,8 @@ const StoryCardDetail = () => {
     );
   }
 
-  const cardDisplayImage = card.display_image_url || getStoryCardImageUrl(card.image_url);
+  const cardDisplayImage = displayCard.display_image_url || getStoryCardImageUrl(displayCard.image_url);
+  const cardThumbImage = applyCloudinaryTransform(cardDisplayImage, 'c_limit,w_800,q_auto:best,f_auto');
 
   const normalStatsList = [
     { label: 'HP', val: stats?.data?.hp },
@@ -266,14 +292,14 @@ const StoryCardDetail = () => {
       type="button"
       onClick={() => setIsImageModalOpen(true)}
       title="Click to view full artwork"
-      className="group relative w-full aspect-[3/2] bg-[#1C1A17] rounded-lg border border-[#594B38] hover:border-[#C8A464] p-1 overflow-hidden shadow-lg cursor-zoom-in transition-colors focus:outline-none focus:ring-2 focus:ring-[#C8A464]"
+      className="group relative w-full aspect-[2/1] bg-[#1C1A17] rounded-lg border border-[#594B38] hover:border-[#C8A464] p-1 overflow-hidden shadow-lg cursor-zoom-in transition-colors focus:outline-none focus:ring-2 focus:ring-[#C8A464]"
     >
       <img 
-        src={cardDisplayImage} 
-        alt={card.name} 
-        loading="lazy"
+        src={cardThumbImage} 
+        alt={displayCard.name} 
+        loading="eager"
         decoding="async"
-        className="w-full h-full object-cover rounded group-hover:scale-[1.03] transition-transform duration-300" 
+        className="w-full h-full object-cover rounded group-hover:scale-[1.03] transition-transform duration-300 [backface-visibility:hidden]"
         onError={(e) => {
           e.target.onerror = null;
           e.target.src = "https://via.placeholder.com/300x200?text=No+Image";

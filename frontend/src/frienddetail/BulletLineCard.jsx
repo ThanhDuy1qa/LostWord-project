@@ -1,5 +1,5 @@
 // src/frienddetail/BulletLineCard.jsx
-import React, { memo } from 'react';
+import React, { memo, useMemo } from 'react';
 import { ELEMENT_STYLES } from '../constants/friendDetailConfig';
 import { resolveBulletIconUrl, getPropertyIconUrl } from '../utils/friendDetailHelpers';
 import { normalizeBulletPropertyItem, formatBulletPropertyPreview } from '../utils/friendParsers';
@@ -13,10 +13,10 @@ const getGamePBarColor = (pCost) => {
   if (val === 2) return 'bg-gradient-to-b from-[#F5922E] to-[#E6631C] text-white border-[#C44D10]';
   return 'bg-gradient-to-b from-[#EC4848] to-[#C82828] text-white border-[#9E1C1C]';
 };
-
+const EMPTY_DICT = [];
 // Lớp SVG tạo hiệu ứng chấm bi halftone: trên hẹp, dưới rộng, khớp sát đường chéo
-const GameHalftoneOverlay = ({ isYin, elemColor }) => {
-  const rightBg = isYin ? '#0A2628' : '#E0F7F5';
+const GameHalftoneOverlay = memo(({ isYin, elemColor }) => {
+    const rightBg = isYin ? '#0A2628' : '#E0F7F5';
   const dotColor = isYin ? '#0A2628' : '#E0F7F5';
 
   return (
@@ -67,12 +67,12 @@ const GameHalftoneOverlay = ({ isYin, elemColor }) => {
       </g>
     </svg>
   );
-};
+});
 
 const BulletLineCard = ({
   bullet,
   effectMap,
-  effectDict = [],
+  effectDict = EMPTY_DICT,
   lineShareObj = null,
   modeBadgeLabel = '',
   compact = false,
@@ -109,14 +109,22 @@ const BulletLineCard = ({
   const pCostVal = Number(bullet.p_cost ?? bullet.boost_cost ?? 0);
   const bulletCount = bullet.bullet_count ?? bullet.count ?? 1;
 
-  const killersList = Array.isArray(bullet.killers)
-    ? bullet.killers
-    : typeof bullet.killers === 'string' && bullet.killers.trim()
-    ? bullet.killers.split(',').map((k) => k.trim()).filter(Boolean)
-    : [];
+  const killersList = useMemo(
+    () =>
+      Array.isArray(bullet.killers)
+        ? bullet.killers
+        : typeof bullet.killers === 'string' && bullet.killers.trim()
+        ? bullet.killers.split(',').map((k) => k.trim()).filter(Boolean)
+        : [],
+    [bullet.killers]
+  );
 
-  const normalizedProps = (Array.isArray(bullet.properties) ? bullet.properties : []).map((prop) =>
-    normalizeBulletPropertyItem(prop, effectDict)
+  const normalizedProps = useMemo(
+    () =>
+      (Array.isArray(bullet.properties) ? bullet.properties : []).map((prop) =>
+        normalizeBulletPropertyItem(prop, effectDict)
+      ),
+    [bullet.properties, effectDict]
   );
 
   const hasSubDetails = killersList.length > 0 || normalizedProps.length > 0;
@@ -127,8 +135,10 @@ const BulletLineCard = ({
   const accChanged = Boolean(rebirthDiff?.changedStats?.acc);
   const criChanged = Boolean(rebirthDiff?.changedStats?.cri);
   const hasKillerChanged = (rebirthDiff?.addedKillers?.length || 0) > 0;
-  const changedPropsSet = new Set(rebirthDiff?.changedProps || []);
-
+  const changedPropsSet = useMemo(
+      () => new Set(rebirthDiff?.changedProps || []),
+      [rebirthDiff?.changedProps]
+    );
   // Class dùng chung cho mục bị thay đổi (tông vàng đồng trầm, không neon)
   const changedPillClass =
     'bg-[#2B2216] text-[#E6C78A] ring-1 ring-[#C8A464] border border-[#C8A464]';
@@ -158,11 +168,14 @@ const BulletLineCard = ({
                 compact ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
               } rounded-full bg-white border-[2.5px] border-[#1F2937] shadow-[0_2px_6px_rgba(0,0,0,0.5)] flex items-center justify-center p-1 overflow-hidden`}
             >
+              {/* 1) Bullet icon */}
               <img
+                key={bulletIconUrl}
                 src={bulletIconUrl}
                 alt={currentBulletType}
                 title={currentBulletType}
                 loading="lazy"
+                decoding="async"
                 className="w-full h-full object-contain"
                 onError={(e) => {
                   if (e.currentTarget.src.endsWith('.webp')) {
@@ -228,6 +241,8 @@ const BulletLineCard = ({
                       src={toCloudImageUrl('/image/inline/Killer.png')}
                       alt="Killer"
                       title="Killer"
+                      loading="lazy"
+                      decoding="async"
                       className="w-3.5 h-3.5 object-contain shrink-0"
                     />
                     <span className="text-[10px] font-bold leading-none">
@@ -237,7 +252,8 @@ const BulletLineCard = ({
                 )}
 
                 {normalizedProps.map((item, pIdx) => {
-                  const iconSrc = getPropertyIconUrl(item, effectMap, effectDict);
+                  const rawIconSrc = getPropertyIconUrl(item, effectMap, effectDict);
+                  const iconSrc = rawIconSrc ? toCloudImageUrl(rawIconSrc) : '';
                   const previewText =
                     item.property_text || formatBulletPropertyPreview(item, effectDict);
                   const isPropChanged = changedPropsSet.has((previewText || '').trim());
@@ -254,9 +270,11 @@ const BulletLineCard = ({
                     >
                       {iconSrc && (
                         <img
+                          key={iconSrc}
                           src={iconSrc}
                           alt={item.property_code}
                           loading="lazy"
+                          decoding="async"
                           onError={(e) => {
                             e.currentTarget.style.display = 'none';
                           }}

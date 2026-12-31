@@ -1,5 +1,5 @@
 // src/frienddetail/RebirthComparisonSection.jsx
-import React, { memo } from 'react';
+import React, { memo, useMemo } from 'react';
 import { toCloudImageUrl, getRebirthIconUrl } from '../utils/imageUtils';
 import {
   BARRIER_STAT_MAP,

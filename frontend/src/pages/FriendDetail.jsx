@@ -11,6 +11,7 @@ import {
   getBarrierIconUrl,
   getRebirthIconUrl,
   toCloudImageUrl,
+  applyCloudinaryTransform,
 } from '../utils/imageUtils';
 import { stripRebirthSuffix } from '../utils/friendSlug';
 import { resolveEffectIcon, ensureWebp } from '../utils/iconResolver';
@@ -35,6 +36,30 @@ import BulletLineCard from '../frienddetail/BulletLineCard';
 import RebirthComparisonSection from '../frienddetail/RebirthComparisonSection';
 import RecommendedStoryCards from '../frienddetail/RecommendedStoryCards';
 import { API_BASE_URL } from '../config/api';
+
+const scCalculatorCache = new Map();
+const MAX_SC_CALC_CACHE = 60;
+const SC_CALC_CACHE_TTL = 5 * 60 * 1000;
+
+const getCachedCalculator = (scId) => {
+  const key = String(scId);
+  const entry = scCalculatorCache.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.time > SC_CALC_CACHE_TTL) {
+    scCalculatorCache.delete(key);
+    return null;
+  }
+  return entry.data;
+};
+
+const setCachedCalculator = (scId, data) => {
+  const key = String(scId);
+  if (scCalculatorCache.size >= MAX_SC_CALC_CACHE) {
+    const oldestKey = scCalculatorCache.keys().next().value;
+    if (oldestKey !== undefined) scCalculatorCache.delete(oldestKey);
+  }
+  scCalculatorCache.set(key, { data, time: Date.now() });
+};
 
 const DetailBodySkeleton = () => (
   <div className="flex flex-col gap-5 animate-pulse">
@@ -67,6 +92,8 @@ const FriendDetail = () => {
 
   const bgImgRef = useRef(null);
   const pendingScrollYRef = useRef(null);
+  const detailDataRef = useRef(null);
+  const pairIdsRef = useRef({ normalId: null, rebirthId: null });
 
   const [viewMode, setViewMode] = useState(
     location.state?.initialCompare
@@ -123,6 +150,17 @@ const FriendDetail = () => {
   }, [friendList, universe, nameSlug, id]);
 
   useEffect(() => {
+    detailDataRef.current = detailData;
+  }, [detailData]);
+
+  useEffect(() => {
+    pairIdsRef.current = {
+      normalId: normalFriend ? String(normalFriend.friend_id || normalFriend.id) : null,
+      rebirthId: rebirthFriend ? String(rebirthFriend.friend_id || rebirthFriend.id) : null,
+    };
+  }, [normalFriend, rebirthFriend]);
+
+  useEffect(() => {
     const preferRebirth = Boolean(location.state?.initialRebirth);
     const preferCompare = Boolean(location.state?.initialCompare);
 
@@ -168,6 +206,26 @@ const FriendDetail = () => {
   const targetFriendId =
     location.state?.targetFriendId || targetFriend?.friend_id || targetFriend?.id || id;
 
+  const detailId = detailData?.friend_id || detailData?.id;
+  const normalId = normalFriend?.friend_id || normalFriend?.id;
+  const rebirthId = rebirthFriend?.friend_id || rebirthFriend?.id;
+
+  const isDetailMatchingTarget = Boolean(
+    detailId && targetFriendId && String(detailId) === String(targetFriendId)
+  );
+  const isDetailSamePair = Boolean(
+    detailId &&
+      ((normalId && String(detailId) === String(normalId)) ||
+        (rebirthId && String(detailId) === String(rebirthId)))
+  );
+
+  const activeDetail =
+    isDetailMatchingTarget || (location.state?.preserveScroll && isDetailSamePair)
+      ? detailData
+      : null;
+
+  const activeProfile = isDetailMatchingTarget ? detailData : targetFriend || activeDetail || null;
+
   useEffect(() => {
     if (!location.state?.preserveScroll) {
       setCounterpartDetail(null);
@@ -175,34 +233,11 @@ const FriendDetail = () => {
   }, [universe, nameSlug, id, location.state?.preserveScroll]);
 
   const handleSelectViewMode = useCallback(
-    async (nextMode) => {
+    (nextMode) => {
       const savedScrollY = window.scrollY;
 
       if (nextMode === 'COMPARE') {
         setViewMode('COMPARE');
-        const normalId = normalFriend?.friend_id || normalFriend?.id;
-        const rebirthId = rebirthFriend?.friend_id || rebirthFriend?.id;
-        if (!normalId || !rebirthId) return;
-
-        const currentLoadedId = String(detailData?.friend_id || detailData?.id || targetFriendId);
-        const neededId = currentLoadedId === String(normalId) ? rebirthId : normalId;
-
-        if (
-          counterpartDetail &&
-          String(counterpartDetail.friend_id || counterpartDetail.id) === String(neededId)
-        ) {
-          return;
-        }
-
-        setCompareLoading(true);
-        try {
-          const res = await friendService.getDetails(neededId);
-          setCounterpartDetail(res);
-        } catch (err) {
-          console.error('Failed to load Rebirth comparison:', err);
-        } finally {
-          setCompareLoading(false);
-        }
         return;
       }
 
@@ -220,7 +255,11 @@ const FriendDetail = () => {
         counterpartDetail &&
         String(counterpartDetail.friend_id || counterpartDetail.id) === String(nextId)
       ) {
-        if (detailData) {
+        const currId = detailData ? String(detailData.friend_id || detailData.id) : null;
+        const pNormalId = normalFriend ? String(normalFriend.friend_id || normalFriend.id) : null;
+        const pRebirthId = rebirthFriend ? String(rebirthFriend.friend_id || rebirthFriend.id) : null;
+
+        if (currId && (currId === pNormalId || currId === pRebirthId)) {
           setCounterpartDetail(detailData);
         }
         setDetailData(counterpartDetail);
@@ -252,7 +291,6 @@ const FriendDetail = () => {
       normalFriend,
       rebirthFriend,
       detailData,
-      targetFriendId,
       counterpartDetail,
       location.state,
       universe,
@@ -261,9 +299,56 @@ const FriendDetail = () => {
     ]
   );
 
+  // Tự tải bản đối chiếu khi bật Compare (bao gồm cả trường hợp mở trang với initialCompare: true)
+  useEffect(() => {
+    if (!isCompareView || !normalFriend || !rebirthFriend) {
+      setCompareLoading(false);
+      return;
+    }
+
+    if (!detailData) {
+      setCompareLoading(true);
+      return;
+    }
+
+    const pNormalId = String(normalFriend.friend_id || normalFriend.id);
+    const pRebirthId = String(rebirthFriend.friend_id || rebirthFriend.id);
+    const currentLoadedId = String(detailData.friend_id || detailData.id || '');
+    if (currentLoadedId !== pNormalId && currentLoadedId !== pRebirthId) {
+      setCompareLoading(true);
+      return;
+    }
+
+    const neededId = currentLoadedId === pNormalId ? pRebirthId : pNormalId;
+    if (
+      counterpartDetail &&
+      String(counterpartDetail.friend_id || counterpartDetail.id) === neededId
+    ) {
+      setCompareLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setCompareLoading(true);
+
+    friendService
+      .getDetails(neededId, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) setCounterpartDetail(res);
+      })
+      .catch((err) => {
+        if (!axios.isCancel(err)) console.error('Failed to load Rebirth comparison:', err);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setCompareLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [isCompareView, normalFriend, rebirthFriend, detailData, counterpartDetail]);
+
   // Khôi phục đúng vị trí đang lướt sau khi render xong dữ liệu Normal/Rebirth
   useEffect(() => {
-    if (loading || !detailData || isCompareView) return;
+    if (loading || !isDetailMatchingTarget || isCompareView) return;
 
     const targetY =
       pendingScrollYRef.current !== null
@@ -289,25 +374,25 @@ const FriendDetail = () => {
         window.scrollTo({ top: targetY, behavior: 'auto' });
       });
     }
-  }, [loading, detailData, isCompareView, location.state]);
+  }, [loading, isDetailMatchingTarget, isCompareView, location.state]);
 
   const rebirthComparison = useMemo(() => {
     if (!detailData || !normalFriend || !rebirthFriend) return null;
-    const normalId = String(normalFriend.friend_id || normalFriend.id);
-    const rebirthId = String(rebirthFriend.friend_id || rebirthFriend.id);
+    const pNormalId = String(normalFriend.friend_id || normalFriend.id);
+    const pRebirthId = String(rebirthFriend.friend_id || rebirthFriend.id);
     const currentId = String(detailData.friend_id || detailData.id || targetFriendId);
 
     const normalFull =
-      currentId === normalId
+      currentId === pNormalId
         ? detailData
-        : String(counterpartDetail?.friend_id || counterpartDetail?.id) === normalId
+        : String(counterpartDetail?.friend_id || counterpartDetail?.id) === pNormalId
         ? counterpartDetail
         : null;
 
     const rebirthFull =
-      currentId === rebirthId
+      currentId === pRebirthId
         ? detailData
-        : String(counterpartDetail?.friend_id || counterpartDetail?.id) === rebirthId
+        : String(counterpartDetail?.friend_id || counterpartDetail?.id) === pRebirthId
         ? counterpartDetail
         : null;
 
@@ -338,12 +423,18 @@ const FriendDetail = () => {
       try {
         const res = await friendService.getDetails(targetFriendId, controller.signal);
         if (!controller.signal.aborted) {
-          setDetailData((prev) => {
-            if (prev && String(prev.friend_id || prev.id) !== String(targetFriendId)) {
-              setCounterpartDetail(prev);
-            }
-            return res;
-          });
+          const prev = detailDataRef.current;
+          const prevId = prev ? String(prev.friend_id || prev.id) : null;
+          const { normalId: pNormalId, rebirthId: pRebirthId } = pairIdsRef.current;
+          const isPrevCounterpart =
+            prevId &&
+            prevId !== String(targetFriendId) &&
+            (prevId === pNormalId || prevId === pRebirthId);
+
+          if (isPrevCounterpart) {
+            setCounterpartDetail(prev);
+          }
+          setDetailData(res);
         }
       } catch (err) {
         if (!axios.isCancel(err)) {
@@ -361,34 +452,31 @@ const FriendDetail = () => {
     return () => controller.abort();
   }, [listLoading, targetFriendId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const activeProfile = useMemo(() => {
-    const isDetailMatchingTarget =
-      detailData &&
-      String(detailData.friend_id || detailData.id || targetFriendId) === String(targetFriendId);
-    return isDetailMatchingTarget ? detailData : targetFriend || detailData || null;
-  }, [detailData, targetFriend, targetFriendId]);
-
   const displayName = stripRebirthSuffix(
     activeProfile?.name || decodeURIComponent(nameSlug || '').replace(/[-_]+/g, ' ')
   );
   const displayUniverse = activeProfile?.universe || decodeURIComponent(universe || '');
-  const displayImage = getFriendDisplayUrl(
+
+  const rawDisplayImage = getFriendDisplayUrl(
     activeProfile?.image_url,
     displayUniverse,
     displayName
   );
+  const displayImage = rawDisplayImage
+    ? applyCloudinaryTransform(rawDisplayImage, 'c_limit,w_480,q_auto:good,f_auto')
+    : '';
 
   const bgImageUrl = useMemo(() => {
     if (!displayName || !displayUniverse) return '';
-    if (normalFriend) {
-      return getFriendDisplayUrl(
-        normalFriend.image_url || activeProfile?.image_url,
-        displayUniverse,
-        displayName
-      );
-    }
-    return displayImage;
-  }, [normalFriend, activeProfile, displayUniverse, displayName, displayImage]);
+    const rawBg = normalFriend
+      ? getFriendDisplayUrl(
+          normalFriend.image_url || activeProfile?.image_url,
+          displayUniverse,
+          displayName
+        )
+      : rawDisplayImage;
+    return rawBg ? applyCloudinaryTransform(rawBg, 'c_limit,w_960,q_auto:eco,f_auto') : '';
+  }, [normalFriend, activeProfile, displayUniverse, displayName, rawDisplayImage]);
 
   const resolveStatIcon = useCallback(
     (codes = [], fallbackIcon = '') => {
@@ -404,7 +492,7 @@ const FriendDetail = () => {
   const auraTheme = useMemo(() => {
     if (!activeProfile) return DEFAULT_AURA;
 
-    const scList = Array.isArray(detailData?.spellcards) ? detailData.spellcards : [];
+    const scList = Array.isArray(activeDetail?.spellcards) ? activeDetail.spellcards : [];
     const lastWord =
       scList.find((sc) => {
         const typeStr = String(
@@ -434,29 +522,29 @@ const FriendDetail = () => {
     }
 
     return DEFAULT_AURA;
-  }, [activeProfile, detailData]);
+  }, [activeProfile, activeDetail]);
 
   const navSections = useMemo(() => {
-    if (!detailData || isCompareView) return [];
+    if (!activeDetail || isCompareView) return [];
     const items = [{ id: 'section-profile', label: 'Stats & Info' }];
-    if (Array.isArray(detailData.skills) && detailData.skills.length > 0) {
-      items.push({ id: 'section-skills', label: `Skills (${detailData.skills.length})` });
+    if (Array.isArray(activeDetail.skills) && activeDetail.skills.length > 0) {
+      items.push({ id: 'section-skills', label: `Skills (${activeDetail.skills.length})` });
     }
     if (
-      (Array.isArray(detailData.ability) && detailData.ability.length > 0) ||
-      detailData.switch_effect
+      (Array.isArray(activeDetail.ability) && activeDetail.ability.length > 0) ||
+      activeDetail.switch_effect
     ) {
       items.push({ id: 'section-ability', label: 'Ability' });
     }
-    if (Array.isArray(detailData.passives) && detailData.passives.length > 0) {
-      items.push({ id: 'section-passives', label: `Passives (${detailData.passives.length})` });
+    if (Array.isArray(activeDetail.passives) && activeDetail.passives.length > 0) {
+      items.push({ id: 'section-passives', label: `Passives (${activeDetail.passives.length})` });
     }
-    if (Array.isArray(detailData.spellcards) && detailData.spellcards.length > 0) {
+    if (Array.isArray(activeDetail.spellcards) && activeDetail.spellcards.length > 0) {
       items.push({ id: 'section-spellcards', label: 'Spell Cards' });
       items.push({ id: 'section-recommendations', label: 'Story Cards' });
     }
     return items;
-  }, [detailData, isCompareView]);
+  }, [activeDetail, isCompareView]);
 
   useEffect(() => {
     let ticking = false;
@@ -506,25 +594,35 @@ const FriendDetail = () => {
   };
 
   const spellcards = useMemo(
-    () => (Array.isArray(detailData?.spellcards) ? detailData.spellcards : []),
-    [detailData]
+    () => (Array.isArray(activeDetail?.spellcards) ? activeDetail.spellcards : []),
+    [activeDetail]
   );
   const activeSc = spellcards[activeScTab] || spellcards[0];
   const activeScId = activeSc?.spellcard_id || activeSc?.id;
 
   useEffect(() => {
-    if (!activeScId || isCompareView) return;
-    if (scCalculatorMap[activeScId]) return;
+    if (!activeScId || isCompareView) {
+      setScCalculatorLoading(false);
+      return;
+    }
+
+    const cached = getCachedCalculator(activeScId);
+    if (cached) {
+      setScCalculatorMap((prev) => (prev[activeScId] ? prev : { ...prev, [activeScId]: cached }));
+      setScCalculatorLoading(false);
+      return;
+    }
 
     const controller = new AbortController();
     setScCalculatorLoading(true);
 
     axios
-  .get(`${API_BASE_URL}/calculator/spellcard/${activeScId}?limit=25`, {
-    signal: controller.signal,
-  })
+      .get(`${API_BASE_URL}/calculator/spellcard/${activeScId}?limit=12`, {
+        signal: controller.signal,
+      })
       .then((res) => {
         if (!controller.signal.aborted) {
+          setCachedCalculator(activeScId, res.data);
           setScCalculatorMap((prev) => ({
             ...prev,
             [activeScId]: res.data,
@@ -543,9 +641,12 @@ const FriendDetail = () => {
       });
 
     return () => controller.abort();
-  }, [activeScId, scCalculatorMap, isCompareView]);
+  }, [activeScId, isCompareView]);
 
-  const activeCalculatorData = activeScId ? scCalculatorMap[activeScId] : null;
+  const activeCalculatorData = activeScId
+    ? scCalculatorMap[activeScId] || getCachedCalculator(activeScId)
+    : null;
+
   const lineShareList = useMemo(() => {
     if (!activeCalculatorData) return [];
     const modeObj =
@@ -556,6 +657,14 @@ const FriendDetail = () => {
         : activeCalculatorData.zero_buff;
     return modeObj?.line_contributions || [];
   }, [activeCalculatorData, scOptMode]);
+
+  const lineShareMap = useMemo(() => {
+    const map = new Map();
+    for (const item of lineShareList) {
+      map.set(Number(item.line_index), item);
+    }
+    return map;
+  }, [lineShareList]);
 
   if (error && !activeProfile) {
     return (
@@ -571,17 +680,16 @@ const FriendDetail = () => {
     );
   }
 
-  const stats = detailData?.stats || {};
-  const unitTags = Array.isArray(detailData?.unit_tags) ? detailData.unit_tags : [];
-  const skills = Array.isArray(detailData?.skills) ? detailData.skills : [];
-  const abilities = Array.isArray(detailData?.ability) ? detailData.ability : [];
-  const passives = Array.isArray(detailData?.passives) ? detailData.passives : [];
+  const stats = activeDetail?.stats || {};
+  const unitTags = Array.isArray(activeDetail?.unit_tags) ? activeDetail.unit_tags : [];
+  const skills = Array.isArray(activeDetail?.skills) ? activeDetail.skills : [];
+  const abilities = Array.isArray(activeDetail?.ability) ? activeDetail.ability : [];
+  const passives = Array.isArray(activeDetail?.passives) ? activeDetail.passives : [];
 
   const spiritPowerIconUrl = resolveStatIcon(['SPIRIT_POWER_UP'], 'SpiritPowerUp');
   const barrierIconUrl = resolveStatIcon(['BARRIER_ADD'], 'BarrierAddUp');
 
   const REBIRTH_ICON_URL = getRebirthIconUrl();
-
 
   const currentModeBadgeLabel =
     scOptMode === 'FULL_BREAK'
@@ -601,6 +709,7 @@ const FriendDetail = () => {
             src={bgImageUrl}
             alt=""
             aria-hidden="true"
+            decoding="async"
             style={{ transform: 'translate3d(0, 0, 0) scale(1.06)' }}
             className="absolute inset-x-0 top-0 w-full h-[125vh] object-cover object-top opacity-60 transition-opacity duration-500 will-change-transform"
             onError={(e) => {
@@ -612,8 +721,10 @@ const FriendDetail = () => {
         <div className="absolute inset-0 bg-gradient-to-b from-[#0D0C0B]/30 via-[#0D0C0B]/20 to-[#0D0C0B]/65" />
 
         <div
-          style={{ backgroundColor: auraTheme.glow }}
-          className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[105vmax] h-[105vmax] rounded-full blur-[150px] transition-colors duration-700"
+          style={{
+            background: `radial-gradient(circle, ${auraTheme.glow} 0%, transparent 65%)`,
+          }}
+          className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[105vmax] h-[105vmax] transition-all duration-700"
         />
 
         <div
@@ -658,10 +769,7 @@ const FriendDetail = () => {
       </div>
 
       {/* MAIN CONTAINER */}
-      <div
-        key={`${universe}-${nameSlug}-${id}`}
-        className="animate-page-enter relative z-10 bg-[#141210]/15 p-3.5 sm:p-5 rounded-xl border border-[#3B332A]/60 w-full max-w-[1560px] shadow-[0_15px_50px_rgba(0,0,0,0.75)] flex flex-col gap-4 pb-20"
-      >
+      <div className="animate-page-enter relative z-10 bg-[#141210]/15 p-3.5 sm:p-5 rounded-xl border border-[#3B332A]/60 w-full max-w-[1560px] shadow-[0_15px_50px_rgba(0,0,0,0.75)] flex flex-col gap-4 pb-20">
         {/* TOP NAVIGATION */}
         <div className="flex flex-wrap items-center justify-between gap-3 pb-2.5 border-b border-[#2E2821]/60">
           <Link
@@ -674,8 +782,11 @@ const FriendDetail = () => {
           {isRebirthView && (
             <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#E6C78A] bg-[#2D1F36]/80 border border-[#7A548C] px-3 py-1 rounded-lg">
               <img
+                key={REBIRTH_ICON_URL}
                 src={REBIRTH_ICON_URL}
                 alt="Rebirth"
+                loading="lazy"
+                decoding="async"
                 className="w-4 h-4 object-contain"
                 onError={(e) => {
                   e.currentTarget.style.display = 'none';
@@ -742,21 +853,28 @@ const FriendDetail = () => {
               >
                 <div className="relative z-10 flex flex-col sm:flex-row gap-4 sm:gap-5 items-center sm:items-stretch">
                   <div className="relative w-36 sm:w-44 shrink-0">
-                    <div className="aspect-[3/4] w-full h-full bg-[#141210]/65 rounded-xl overflow-hidden border-2 border-[#C8A464]/70 shadow-[0_8px_24px_rgba(0,0,0,0.65)]">
-                      <img
-                        src={displayImage}
-                        alt={displayName}
-                        className="w-full h-full object-cover transition-opacity duration-300"
-                        onError={(e) => {
-                          e.target.onerror = null;
-                          e.target.src = 'https://via.placeholder.com/300x400?text=No+Image';
-                        }}
-                      />
+                    <div className="aspect-[3/4] w-full h-full bg-[#141210]/65 rounded-xl overflow-hidden border-2 border-[#C8A464]/70 shadow-[0_8px_24px_rgba(0,0,0,0.65)] flex items-center justify-center">
+                      {displayImage && (
+                        <img
+                          key={displayImage}
+                          src={displayImage}
+                          alt={displayName}
+                          decoding="async"
+                          fetchPriority="high"
+                          className="w-full h-full object-cover object-top transition-opacity duration-300"
+                          onError={(e) => {
+                            e.currentTarget.style.display = 'none';
+                          }}
+                        />
+                      )}
                     </div>
                     {isRebirthView && (
                       <img
+                        key={REBIRTH_ICON_URL}
                         src={REBIRTH_ICON_URL}
                         alt="Rebirth"
+                        loading="lazy"
+                        decoding="async"
                         className="w-9 h-9 object-contain absolute -bottom-2.5 -right-2.5 drop-shadow-[0_2px_5px_rgba(0,0,0,0.95)]"
                         onError={(e) => {
                           e.currentTarget.style.display = 'none';
@@ -792,26 +910,34 @@ const FriendDetail = () => {
                       </h1>
                     </div>
 
-                    {activeProfile?.role && (
-                      <div className="bg-[#141210]/45 border border-[#3B332A]/75 rounded-lg px-3.5 py-2.5 flex items-center justify-center sm:justify-start gap-3">
-                        <img
-                          src={getRoleIconUrl(activeProfile.role)}
-                          alt={activeProfile.role}
-                          className="w-7 h-7 object-contain shrink-0"
-                          onError={(e) => {
-                            e.currentTarget.style.display = 'none';
-                          }}
-                        />
-                        <div className="flex flex-col text-left">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-[#9E917A]">
-                            Class / Role
-                          </span>
-                          <span className="text-sm sm:text-base font-serif font-bold text-[#F2ECE1]">
-                            {activeProfile.role}
-                          </span>
+                    {activeProfile?.role && (() => {
+                      const roleIconUrl = getRoleIconUrl(activeProfile.role);
+                      return (
+                        <div className="bg-[#141210]/45 border border-[#3B332A]/75 rounded-lg px-3.5 py-2.5 flex items-center justify-center sm:justify-start gap-3">
+                          {roleIconUrl && (
+                            <img
+                              key={roleIconUrl}
+                              src={roleIconUrl}
+                              alt={activeProfile.role}
+                              loading="lazy"
+                              decoding="async"
+                              className="w-7 h-7 object-contain shrink-0"
+                              onError={(e) => {
+                                e.currentTarget.style.display = 'none';
+                              }}
+                            />
+                          )}
+                          <div className="flex flex-col text-left">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-[#9E917A]">
+                              Class / Role
+                            </span>
+                            <span className="text-sm sm:text-base font-serif font-bold text-[#F2ECE1]">
+                              {activeProfile.role}
+                            </span>
+                          </div>
                         </div>
-                      </div>
-                    )}
+                      );
+                    })()}
                   </div>
                 </div>
 
@@ -847,7 +973,7 @@ const FriendDetail = () => {
                       <div className="text-xs font-bold text-[#B8AE9A] uppercase tracking-wider mb-0.5">
                         {label}
                       </div>
-                      {loading && !detailData ? (
+                      {loading && !activeDetail ? (
                         <div className="h-6 w-20 bg-[#2A241E]/70 rounded animate-pulse mt-0.5" />
                       ) : (
                         <div className="text-lg sm:text-xl text-[#E6C78A] font-extrabold tabular-nums drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
@@ -861,7 +987,7 @@ const FriendDetail = () => {
             </div>
 
             {/* DETAIL BODY */}
-            {!detailData ? (
+            {!activeDetail ? (
               <DetailBodySkeleton />
             ) : (
               <div className="flex flex-col gap-4 transition-opacity duration-300 opacity-100">
@@ -918,6 +1044,7 @@ const FriendDetail = () => {
                             <SkillEffectsDisplay
                               effects={skill.effects || []}
                               effectDict={effectDict}
+                              effectMap={effectMap}
                             />
                           </div>
                         );
@@ -927,7 +1054,7 @@ const FriendDetail = () => {
                 )}
 
                 {/* ABILITY */}
-                {(abilities.length > 0 || detailData.switch_effect) && (
+                {(abilities.length > 0 || activeDetail.switch_effect) && (
                   <div
                     id="section-ability"
                     className="scroll-mt-16 bg-[#1C1A17]/30 backdrop-blur-sm p-4 sm:p-5 rounded-xl border border-[#3B332A]/70 flex flex-col gap-3"
@@ -938,13 +1065,13 @@ const FriendDetail = () => {
                       </h3>
                     </div>
 
-                    {detailData.switch_effect && (
+                    {activeDetail.switch_effect && (
                       <div className="bg-[#141210]/38 border border-[#453C31]/65 rounded-lg p-3">
                         <div className="text-xs font-serif font-semibold text-[#DFD5C0] mb-0.5">
                           Switch Effect
                         </div>
                         <div className="text-sm sm:text-base text-[#E6C78A] font-semibold">
-                          {detailData.switch_effect}
+                          {activeDetail.switch_effect}
                         </div>
                       </div>
                     )}
@@ -1011,8 +1138,11 @@ const FriendDetail = () => {
                                 <span className="inline-flex items-center gap-1.5 bg-[#1C1A17]/65 border border-[#5E4673] text-[#D4BEE6] text-xs font-bold rounded px-2.5 py-0.5">
                                   {triggerIconUrl && (
                                     <img
+                                      key={triggerIconUrl}
                                       src={triggerIconUrl}
                                       alt={triggerLabel}
+                                      loading="lazy"
+                                      decoding="async"
                                       className="w-4 h-4 object-contain"
                                       onError={(e) => {
                                         e.currentTarget.style.display = 'none';
@@ -1029,8 +1159,11 @@ const FriendDetail = () => {
 
                               {iconUrl && (
                                 <img
+                                  key={iconUrl}
                                   src={iconUrl}
                                   alt={upperCode}
+                                  loading="lazy"
+                                  decoding="async"
                                   className="w-5 h-5 object-contain"
                                   onError={(e) => {
                                     e.currentTarget.style.display = 'none';
@@ -1066,22 +1199,30 @@ const FriendDetail = () => {
                                     <span className="text-xs font-bold text-[#DFD5C0]">
                                       Trigger Anomalies:
                                     </span>
-                                    {activeBarriers.map((bName) => (
-                                      <span
-                                        key={bName}
-                                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-bold border bg-[#292217]/70 border-[#C8A464] text-[#E6C78A]"
-                                      >
-                                        <img
-                                          src={getBarrierIconUrl(bName)}
-                                          alt={bName}
-                                          className="w-4 h-4 object-contain"
-                                          onError={(e) => {
-                                            e.currentTarget.style.display = 'none';
-                                          }}
-                                        />
-                                        <span>{bName}</span>
-                                      </span>
-                                    ))}
+                                    {activeBarriers.map((bName) => {
+                                      const bIconUrl = getBarrierIconUrl(bName);
+                                      return (
+                                        <span
+                                          key={bName}
+                                          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-bold border bg-[#292217]/70 border-[#C8A464] text-[#E6C78A]"
+                                        >
+                                          {bIconUrl && (
+                                            <img
+                                              key={bIconUrl}
+                                              src={bIconUrl}
+                                              alt={bName}
+                                              loading="lazy"
+                                              decoding="async"
+                                              className="w-4 h-4 object-contain"
+                                              onError={(e) => {
+                                                e.currentTarget.style.display = 'none';
+                                              }}
+                                            />
+                                          )}
+                                          <span>{bName}</span>
+                                        </span>
+                                      );
+                                    })}
                                   </div>
                                 )}
 
@@ -1097,8 +1238,11 @@ const FriendDetail = () => {
                                         >
                                           {stIconUrl && (
                                             <img
+                                              key={stIconUrl}
                                               src={stIconUrl}
                                               alt={st.label}
+                                              loading="lazy"
+                                              decoding="async"
                                               className="w-3.5 h-3.5 object-contain"
                                               onError={(e) => {
                                                 e.currentTarget.style.display = 'none';
@@ -1167,8 +1311,11 @@ const FriendDetail = () => {
 
                             {iconUrl && (
                               <img
+                                key={iconUrl}
                                 src={iconUrl}
                                 alt={upperCode}
+                                loading="lazy"
+                                decoding="async"
                                 className="w-5 h-5 object-contain"
                                 onError={(e) => {
                                   e.currentTarget.style.display = 'none';
@@ -1276,6 +1423,7 @@ const FriendDetail = () => {
                                 <SkillEffectsDisplay
                                   effects={activeSc.pre_effects}
                                   effectDict={effectDict}
+                                  effectMap={effectMap}
                                 />
                               </div>
                             )}
@@ -1288,6 +1436,7 @@ const FriendDetail = () => {
                                 <SkillEffectsDisplay
                                   effects={activeSc.post_effects}
                                   effectDict={effectDict}
+                                  effectMap={effectMap}
                                 />
                               </div>
                             )}
@@ -1296,14 +1445,11 @@ const FriendDetail = () => {
 
                         <div className="flex flex-col gap-2">
                           {(activeSc.bullets || activeSc.bullet_lines || []).map((bullet, bIndex) => {
-                            const lineShareObj = lineShareList.find(
-                              (item) => Number(item.line_index) === bIndex + 1
-                            );
+                            const lineShareObj = lineShareMap.get(bIndex + 1);
                             return (
                               <BulletLineCard
                                 key={bullet.id || bIndex}
                                 bullet={bullet}
-                                bIndex={bIndex}
                                 effectMap={effectMap}
                                 effectDict={effectDict}
                                 lineShareObj={lineShareObj}
@@ -1334,7 +1480,7 @@ const FriendDetail = () => {
       </div>
 
       {/* FLOATING RIGHT-CORNER CONTROLS (REBIRTH SWITCHER + BACK TO TOP) */}
-      {(normalFriend && rebirthFriend || showBackToTop) && (
+      {((normalFriend && rebirthFriend) || showBackToTop) && (
         <div className="fixed bottom-4 right-4 z-40 flex flex-col items-end gap-2">
           {normalFriend && rebirthFriend && (
             <div
@@ -1364,8 +1510,11 @@ const FriendDetail = () => {
                 }`}
               >
                 <img
+                  key={REBIRTH_ICON_URL}
                   src={REBIRTH_ICON_URL}
                   alt="Rebirth"
+                  loading="lazy"
+                  decoding="async"
                   className="w-4 h-4 object-contain"
                   onError={(e) => {
                     e.currentTarget.style.display = 'none';
@@ -1384,8 +1533,11 @@ const FriendDetail = () => {
                 }`}
               >
                 <img
+                  key={REBIRTH_ICON_URL}
                   src={REBIRTH_ICON_URL}
                   alt="Compare"
+                  loading="lazy"
+                  decoding="async"
                   className="w-3.5 h-3.5 object-contain"
                   onError={(e) => {
                     e.currentTarget.style.display = 'none';

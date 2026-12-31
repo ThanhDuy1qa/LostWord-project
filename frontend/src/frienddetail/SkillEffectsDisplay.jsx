@@ -1,5 +1,5 @@
 // src/frienddetail/SkillEffectsDisplay.jsx
-import React, { useMemo } from 'react';
+import React, { useMemo, memo } from 'react';
 import { FIELD_STAT_OPTIONS } from '../utils/friendParsers';
 import { resolveEffectIcon } from '../utils/iconResolver';
 import { toCloudImageUrl } from '../utils/imageUtils';
@@ -95,8 +95,8 @@ const inferEffectCode = (eff = {}) => {
   return '';
 };
 
-const EffectIcon = ({ eff, effectDict = [], alt = '', size = 'w-7 h-7' }) => {
-  const code = useMemo(() => inferEffectCode(eff), [eff]);
+const EffectIcon = memo(({ eff, effectDict = EMPTY_ARRAY, dictMatch: propDictMatch, alt = '', size = 'w-7 h-7' }) => {
+    const code = useMemo(() => inferEffectCode(eff), [eff]);
 
   const normalizedEff = useMemo(() => {
     const cleanIconUrl =
@@ -109,9 +109,10 @@ const EffectIcon = ({ eff, effectDict = [], alt = '', size = 'w-7 h-7' }) => {
   }, [eff, code]);
 
   const dictMatch = useMemo(() => {
+    if (propDictMatch !== undefined) return propDictMatch;
     if (!code || !Array.isArray(effectDict)) return null;
     return effectDict.find((d) => String(d.effect_code || '').toUpperCase() === code) || null;
-  }, [code, effectDict]);
+  }, [propDictMatch, code, effectDict]);
 
   const { src, fallback } = useMemo(
     () =>
@@ -125,11 +126,11 @@ const EffectIcon = ({ eff, effectDict = [], alt = '', size = 'w-7 h-7' }) => {
   );
 
   const safeFallback = useMemo(() => {
-  if (fallback) return toCloudImageUrl(fallback);
-  if (code === 'BARRIER_ADD') return toCloudImageUrl('/image/effect/BarrierAddUp.webp');
-  if (code === 'SPIRIT_POWER_UP') return toCloudImageUrl('/image/effect/SpiritPowerUp.webp');
-  if (code === 'HP_RECOVERY') return toCloudImageUrl('/image/effect/HpRecoveryUp.webp');
-  return '';
+    if (fallback) return toCloudImageUrl(fallback);
+    if (code === 'BARRIER_ADD') return toCloudImageUrl('/image/effect/BarrierAddUp.webp');
+    if (code === 'SPIRIT_POWER_UP') return toCloudImageUrl('/image/effect/SpiritPowerUp.webp');
+    if (code === 'HP_RECOVERY') return toCloudImageUrl('/image/effect/HpRecoveryUp.webp');
+    return '';
   }, [fallback, code]);
 
   const initialSrc = src || safeFallback;
@@ -159,7 +160,7 @@ const EffectIcon = ({ eff, effectDict = [], alt = '', size = 'w-7 h-7' }) => {
       }}
     />
   );
-};
+});
 
 const renderSystemModifierText = (mod) => {
   const target = TARGET_LABELS[String(mod.target || 'ALLIES').toUpperCase()] || mod.target;
@@ -182,13 +183,16 @@ const renderSystemModifierText = (mod) => {
   );
 };
 
-const renderEffectText = (eff, effectDict = []) => {
-  const code = String(eff.effect_code || '').toUpperCase();
+const renderEffectText = (eff, effectDict = EMPTY_ARRAY, effectMap = null) => {
+    const code = String(eff.effect_code || '').toUpperCase();
   if (code === 'SYSTEM_MODIFIER') return renderSystemModifierText(eff);
 
-  const dictMatch = Array.isArray(effectDict)
+  const dictMatch = effectMap
+    ? effectMap.get(code) || null
+    : Array.isArray(effectDict)
     ? effectDict.find((d) => String(d.effect_code || '').toUpperCase() === code)
     : null;
+
 
   const target = TARGET_LABELS[String(eff.target || 'SELF').toUpperCase()] || eff.target;
   const val = Number(eff.value ?? 0);
@@ -313,8 +317,24 @@ const renderEffectText = (eff, effectDict = []) => {
   );
 };
 
-const SkillEffectsDisplay = ({ effects = [], effectDict = [] }) => {
-  const groupedItems = useMemo(() => groupSkillEffects(effects), [effects]);
+const SkillEffectsDisplay = ({ effects = EMPTY_ARRAY, effectDict = EMPTY_ARRAY, effectMap: externalEffectMap = null }) => {
+    const groupedItems = useMemo(() => groupSkillEffects(effects), [effects]);
+
+  const effectMap = useMemo(() => {
+    if (externalEffectMap) return externalEffectMap;
+    const map = new Map();
+    if (Array.isArray(effectDict)) {
+      for (const d of effectDict) {
+        if (d?.effect_code) map.set(String(d.effect_code).toUpperCase(), d);
+      }
+    }
+    return map;
+  }, [externalEffectMap, effectDict]);
+
+  const getDictMatch = (effObj) => {
+    const code = inferEffectCode(effObj);
+    return code ? effectMap.get(code) || null : null;
+  };
 
   if (!groupedItems.length) return null;
 
@@ -392,7 +412,7 @@ const SkillEffectsDisplay = ({ effects = [], effectDict = [] }) => {
               content: (
                 <>
                   <span className="text-amber-300 font-bold">Break:</span>{' '}
-                  {renderEffectText(br, effectDict)}
+                  {renderEffectText(br, effectDict, effectMap)}
                 </>
               ),
             });
@@ -415,6 +435,7 @@ const SkillEffectsDisplay = ({ effects = [], effectDict = [] }) => {
                 <EffectIcon
                   eff={field}
                   effectDict={effectDict}
+                  dictMatch={getDictMatch(field)}
                   size="w-8 h-8"
                   alt={isSecretSeal ? 'Secret Seal' : 'Field Effect'}
                 />
@@ -450,6 +471,7 @@ const SkillEffectsDisplay = ({ effects = [], effectDict = [] }) => {
                       <EffectIcon
                         eff={line.effObj}
                         effectDict={effectDict}
+                        dictMatch={getDictMatch(line.effObj)}
                         size="w-7 h-7"
                       />
                       <div>{line.content}</div>
@@ -470,6 +492,7 @@ const SkillEffectsDisplay = ({ effects = [], effectDict = [] }) => {
             <EffectIcon
               eff={eff}
               effectDict={effectDict}
+              dictMatch={getDictMatch(eff)}
               size="w-7 h-7"
             />
             <div className="leading-snug">{renderEffectText(eff, effectDict)}</div>
@@ -480,4 +503,4 @@ const SkillEffectsDisplay = ({ effects = [], effectDict = [] }) => {
   );
 };
 
-export default SkillEffectsDisplay;
+export default memo(SkillEffectsDisplay);

@@ -1,10 +1,12 @@
 // src/components/storycard/RecommendedFriendsForCard.jsx
-import React, { useMemo, memo } from 'react';
+import React, { useMemo, useState, useEffect, memo } from 'react';
 import { Link } from 'react-router-dom';
-import { getRoleIconUrl } from '../../utils/imageUtils';
+import { getRoleIconUrl, applyCloudinaryTransform } from '../../utils/imageUtils';
 import { buildFriendDetailPath } from '../../utils/friendSlug';
 import { normalizeEffectDisplayItem } from '../../utils/friendDetailHelpers';
 
+const INITIAL_PER_SECTION = 12;
+const LOAD_STEP = 24;
 const CALC_MODES = [
   { id: 'ZERO_BUFF', label: '0 Buff / Debuff' },
   { id: 'FULL_BREAK', label: 'Full Break' },
@@ -36,7 +38,8 @@ const SPELL_SECTIONS = [
 ];
 
 const FriendRecommendationItem = memo(({ item, buildFriendImageUrl }) => {
-  const avatarSrc = buildFriendImageUrl ? buildFriendImageUrl(item) : item.image_url;
+  const rawAvatarSrc = buildFriendImageUrl ? buildFriendImageUrl(item) : item.image_url;
+  const avatarSrc = applyCloudinaryTransform(rawAvatarSrc, 'c_limit,w_200,q_auto:good,f_auto');
   const detailPath = buildFriendDetailPath(item);
   const isRebirth =
     Number(item.is_rebirth) === 1 ||
@@ -79,6 +82,8 @@ const FriendRecommendationItem = memo(({ item, buildFriendImageUrl }) => {
                 src={getRoleIconUrl(item.role)}
                 alt={item.role}
                 title={item.role}
+                loading="lazy"
+                decoding="async"
                 className="w-4 h-4 object-contain shrink-0"
                 onError={(e) => {
                   e.currentTarget.style.display = 'none';
@@ -184,6 +189,12 @@ const RecommendedFriendsForCard = ({
     return groups;
   }, [results]);
 
+  const [visibleLimits, setVisibleLimits] = useState({});
+
+  useEffect(() => {
+    setVisibleLimits({});
+  }, [mode, searchInput, results]);
+
   return (
     <div className="bg-[#1C1A17]/30 backdrop-blur-sm p-4 sm:p-6 rounded-xl border border-[#3B332A]/70 flex flex-col gap-5">
       {/* Header, Chế độ tính & Ô lọc tìm kiếm */}
@@ -269,15 +280,40 @@ const RecommendedFriendsForCard = ({
                   {section.emptyText}
                 </div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {sectionItems.map((item, idx) => (
-                    <FriendRecommendationItem
-                      key={`${section.id}-${item.friend_id}-${item.spellcard_id}-${item.luck_option_pair?.option_index ?? 'base'}-${idx}`}
-                      item={item}
-                      buildFriendImageUrl={buildFriendImageUrl}
-                    />
-                  ))}
-                </div>
+                (() => {
+                  const sectionLimit = visibleLimits[section.id] || INITIAL_PER_SECTION;
+                  const visibleItems = sectionItems.slice(0, sectionLimit);
+                  const remainingCount = sectionItems.length - visibleItems.length;
+
+                  return (
+                    <>
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                        {visibleItems.map((item, idx) => (
+                          <FriendRecommendationItem
+                            key={`${section.id}-${item.friend_id}-${item.spellcard_id}-${item.luck_option_pair?.option_index ?? 'base'}-${idx}`}
+                            item={item}
+                            buildFriendImageUrl={buildFriendImageUrl}
+                          />
+                        ))}
+                      </div>
+
+                      {remainingCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setVisibleLimits((prev) => ({
+                              ...prev,
+                              [section.id]: sectionLimit + LOAD_STEP,
+                            }))
+                          }
+                          className="self-center mt-1 px-4 py-1.5 rounded-md bg-[#1C1A17] hover:bg-[#29241E] border border-[#453C31] hover:border-[#C8A464] text-xs font-semibold text-[#E6C78A] transition-colors cursor-pointer"
+                        >
+                          Xem thêm {Math.min(remainingCount, LOAD_STEP)} / {remainingCount} còn lại
+                        </button>
+                      )}
+                    </>
+                  );
+                })()
               )}
             </div>
           );

@@ -163,7 +163,7 @@ const StoryCardItem = ({
   if (!card) return null;
 
   const baseImageUrl = card.display_image_url || getStoryCardImageUrl(card.image_url);
-  const finalImageUrl = applyCloudinaryTransform(baseImageUrl, 'c_limit,w_480,q_auto:good,f_auto');
+  const finalImageUrl = applyCloudinaryTransform(baseImageUrl, 'c_limit,w_800,q_auto:best,f_auto');
   const typeImagePath = getStoryCardTypeIconUrl(card.type);
 
   const baseEffects = allEffects.filter((e) => !e.is_luck);
@@ -182,11 +182,11 @@ const StoryCardItem = ({
         state={{ card }}
         className="rounded-xl overflow-hidden border border-[#3B332A] hover:border-[#C8A464] transition-all duration-200 flex flex-col shadow-lg group bg-[#141210] [content-visibility:auto] [contain-intrinsic-size:235px]"
       >
-        <div className="aspect-[3/2] relative overflow-hidden bg-[#1C1A17]">
+        <div className="aspect-[2/1] relative overflow-hidden bg-[#1C1A17]">
           <img
             src={finalImageUrl}
             alt={card.name}
-            className="w-full h-full object-cover block group-hover:scale-105 transition-transform duration-300"
+            className="w-full h-full object-cover block group-hover:scale-105 transition-transform duration-300 [backface-visibility:hidden]"
             loading={eager ? 'eager' : 'lazy'}
             decoding="async"
             onError={(e) => {
@@ -317,7 +317,7 @@ const StoryCardItem = ({
     >
       {/* Cột trái: Ảnh Card */}
       <div className="w-full sm:w-60 shrink-0 flex items-center">
-        <div className="w-full aspect-[3/2] relative rounded-lg overflow-hidden border border-[#594B38] bg-[#1C1A17]">
+        <div className="w-full aspect-[2/1] relative rounded-lg overflow-hidden border border-[#594B38] bg-[#1C1A17]">
           <img
             src={finalImageUrl}
             alt={card.name}
